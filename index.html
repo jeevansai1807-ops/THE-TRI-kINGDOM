@@ -2718,6 +2718,11 @@
             if (startEl) startEl.classList.remove('hidden');
           }
         });
+        bind('controls-modal', 'click', (e) => {
+          if (e.target && e.target.id === 'controls-modal') {
+            document.getElementById('close-controls-btn')?.click();
+          }
+        });
 
         // Kingdom Selection Cards
         try {
@@ -3798,7 +3803,21 @@
     let duelMatchOver = false;
     let duelRematchSent = false;
     let duelOppRematch = false;
+    const PEER_RTC_CONFIG = {
+      debug: 1,
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' }
+        ]
+      }
+    };
     let duelStateSendAccum = 0;
+    let duelHeartbeatAccum = 0;
+    let duelLastSentStateKey = '';
+    let radarRenderAccum = 1.0;
+    let keyHintsHideTimer = 0;
     const duelBastions = [];
     let remoteOpponent = null;
     const _duelBeamClosest = new THREE.Vector3();
@@ -4802,6 +4821,9 @@
       bindSafe('start-btn', 'click', () => startGameplay());
       bindSafe('open-controls-btn', 'click', () => openControlsModal('start'));
       bindSafe('close-controls-btn', 'click', () => closeControlsModal());
+      bindSafe('controls-modal', 'click', (e) => {
+        if (e.target && e.target.id === 'controls-modal') closeControlsModal();
+      });
 
       bindSafe('setting-sens-slider', 'input', (_e, el) => {
         mouseSensitivity = parseFloat(el.value) || 1.0;
@@ -4871,6 +4893,7 @@
       bindSafe('duel-rematch-btn', 'click', () => {
         duelRematchSent = true;
         sendDuelPacket({ t: 'rematch_req' });
+        setTimeout(() => { if (duelConnected && duelRematchSent && duelMatchOver) sendDuelPacket({ t: 'rematch_req' }); }, 140);
         if (duelOppRematch) {
           startDuelMatch();
         } else if (duelRematchStatusEl) {
@@ -7301,9 +7324,15 @@
       return code;
     }
 
-    function sendDuelPacket(payload) {
+    function sendDuelPacket(payload, isTelemetry = false) {
       if (!duelConn || !duelConnected) return;
       try {
+        if (isTelemetry) {
+          const dc = duelConn.dataChannel || duelConn._dc;
+          if (dc && typeof dc.bufferedAmount === 'number' && dc.bufferedAmount > 24576) {
+            return;
+          }
+        }
         duelConn.send(payload);
       } catch (err) {}
     }
@@ -7428,6 +7457,8 @@
         hp: 100,
         shield: 25,
         targetPos: new THREE.Vector3(0, PLAYER_HEIGHT, spawnZ),
+        targetVel: new THREE.Vector3(),
+        stateAge: 0,
         targetYaw: duelIsHost ? 0 : Math.PI,
         stridePhase: 0,
         isDashing: false,
@@ -7603,8 +7634,14 @@
 
     function onDuelSelfEliminated() {
       if (!duelRoundActive) return;
+      const lostRound = duelRound;
       duelRoundActive = false;
-      sendDuelPacket({ t: 'round_lost' });
+      sendDuelPacket({ t: 'round_lost', rnd: lostRound });
+      setTimeout(() => {
+        if (gameMode === 'duel' && duelConnected && duelRound === lostRound) {
+          sendDuelPacket({ t: 'round_lost', rnd: lostRound });
+        }
+      }, 120);
       resolveDuelRoundOutcome(false);
     }
 
@@ -7699,10 +7736,18 @@
         remoteOpponent.hp = 100;
         remoteOpponent.shield = 25;
         remoteOpponent.targetPos.set(0, PLAYER_HEIGHT, oppZ);
+        remoteOpponent.targetVel.set(0, 0, 0);
+        remoteOpponent.stateAge = 0;
         remoteOpponent.mesh.position.set(0, 0, oppZ);
         remoteOpponent.targetYaw = duelIsHost ? 0 : Math.PI;
       }
 
+      duelStateSendAccum = 1.0;
+      duelHeartbeatAccum = 1.0;
+      duelLastSentStateKey = '';
+      keyHintsHideTimer = 0;
+      if (keyHintsBannerEl) keyHintsBannerEl.classList.add('hidden');
+      radarRenderAccum = 1.0;
       if (roundBannerEl) roundBannerEl.classList.add('hidden');
       updateHealthUI();
       updateAmmoUI();
@@ -7801,41 +7846,65 @@
       }
       if (duelLastCastTimer > 0) duelLastCastTimer = Math.max(0, duelLastCastTimer - delta);
 
-      // Update Duel Bastions & send local movement/pose telemetry (~30Hz)
+      // Update Duel Bastions & send local movement/pose telemetry (~22Hz unordered + backpressure guard)
       updateDuelBastions(delta);
 
       duelStateSendAccum += delta;
-      if (duelConnected && duelStateSendAccum >= 0.033) {
+      duelHeartbeatAccum += delta;
+      if (duelConnected && duelStateSendAccum >= 0.045) {
         duelStateSendAccum = 0;
         _camEuler.setFromQuaternion(camera.quaternion, 'YXZ');
-        sendDuelPacket({
-          t: 'state',
-          x: Number(camera.position.x.toFixed(3)),
-          y: Number(camera.position.y.toFixed(3)),
-          z: Number(camera.position.z.toFixed(3)),
-          yaw: Number(_camEuler.y.toFixed(3)),
-          dash: dashTimer > 0 ? 1 : 0,
-          windup: arcLanceChargeTimer > 0 ? 1 : 0,
-          cast: (duelLastCastTimer > 0 || offhandCastTimer > 0) ? 1 : 0,
-          parry: parryActiveTimer > 0 ? 1 : 0,
-          spell: activeWeaponId,
-          hp: playerHealth,
-          sh: playerShield
-        });
+        const qx = Math.round(camera.position.x * 100) / 100;
+        const qy = Math.round(camera.position.y * 100) / 100;
+        const qz = Math.round(camera.position.z * 100) / 100;
+        const qvx = Math.round(actualPlayerVel.x * 10) / 10;
+        const qvz = Math.round(actualPlayerVel.z * 10) / 10;
+        const qyaw = Math.round(_camEuler.y * 100) / 100;
+        const dashFlag = dashTimer > 0 ? 1 : 0;
+        const windFlag = arcLanceChargeTimer > 0 ? 1 : 0;
+        const castFlag = (duelLastCastTimer > 0 || offhandCastTimer > 0) ? 1 : 0;
+        const parryFlag = parryActiveTimer > 0 ? 1 : 0;
+        const aliveFlag = duelRoundActive ? 1 : 0;
+        const stateKey = `${qx},${qy},${qz},${qyaw},${dashFlag},${windFlag},${castFlag},${parryFlag},${activeWeaponId},${playerHealth},${playerShield},${duelRound},${aliveFlag}`;
+        if (stateKey !== duelLastSentStateKey || duelHeartbeatAccum >= 0.16) {
+          duelLastSentStateKey = stateKey;
+          duelHeartbeatAccum = 0;
+          sendDuelPacket({
+            t: 'state',
+            x: qx,
+            y: qy,
+            z: qz,
+            vx: qvx,
+            vz: qvz,
+            yaw: qyaw,
+            dash: dashFlag,
+            windup: windFlag,
+            cast: castFlag,
+            parry: parryFlag,
+            spell: activeWeaponId,
+            hp: playerHealth,
+            sh: playerShield,
+            rnd: duelRound,
+            alive: aliveFlag
+          }, true);
+        }
       }
 
-      // Smoothly interpolate & animate Remote Beastfolk Opponent (with Parry Shield, Dash FX & Weapon Tint)
+      // Smoothly dead-reckon & animate Remote Beastfolk Opponent (with Parry Shield, Dash FX & Weapon Tint)
       if (remoteOpponent && remoteOpponent.mesh) {
         const opp = remoteOpponent;
         const m = opp.mesh;
         const prevX = m.position.x;
         const prevZ = m.position.z;
-        const k = 1 - Math.exp(-18 * delta);
+        const k = 1 - Math.exp(-20 * delta);
 
+        opp.stateAge = Math.min(0.11, (opp.stateAge || 0) + delta);
+        const predX = opp.targetPos.x + opp.targetVel.x * opp.stateAge;
+        const predZ = opp.targetPos.z + opp.targetVel.z * opp.stateAge;
         const targetFeetY = Math.max(0, opp.targetPos.y - PLAYER_HEIGHT);
-        m.position.x = THREE.MathUtils.lerp(m.position.x, opp.targetPos.x, k);
+        m.position.x = THREE.MathUtils.lerp(m.position.x, predX, k);
         m.position.y = THREE.MathUtils.lerp(m.position.y, targetFeetY, k);
-        m.position.z = THREE.MathUtils.lerp(m.position.z, opp.targetPos.z, k);
+        m.position.z = THREE.MathUtils.lerp(m.position.z, predZ, k);
 
         if (opp.isDashing && !opp.wasDashing) {
           audio.playDash(m.position);
@@ -7927,15 +7996,24 @@
         case 'state':
           if (remoteOpponent) {
             remoteOpponent.targetPos.set(data.x, data.y, data.z);
+            remoteOpponent.targetVel.set(data.vx || 0, 0, data.vz || 0);
+            remoteOpponent.stateAge = 0;
             remoteOpponent.targetYaw = data.yaw;
             remoteOpponent.isDashing = Boolean(data.dash);
             remoteOpponent.windup = Boolean(data.windup);
             if (data.cast) remoteOpponent.castTimer = 0.25;
             remoteOpponent.parryActive = Boolean(data.parry);
             remoteOpponent.activeSpell = data.spell || 'rifle';
+            const prevHp = remoteOpponent.hp;
+            const prevSh = remoteOpponent.shield;
             if (typeof data.hp === 'number') remoteOpponent.hp = data.hp;
             if (typeof data.sh === 'number') remoteOpponent.shield = data.sh;
-            updateDuelScoreboardUI();
+            if (remoteOpponent.hp !== prevHp || remoteOpponent.shield !== prevSh) {
+              updateDuelScoreboardUI();
+            }
+            if (duelRoundActive && typeof data.rnd === 'number' && data.rnd === duelRound && data.alive === 0) {
+              resolveDuelRoundOutcome(true);
+            }
           }
           break;
         case 'weapon':
@@ -7956,13 +8034,13 @@
           if (remoteOpponent) remoteOpponent.castTimer = 0.24;
 
           if (Array.isArray(data.tracers)) {
-            data.tracers.forEach(tr => {
+            data.tracers.forEach((tr, trIdx) => {
               const sPt = new THREE.Vector3(tr.sx, tr.sy, tr.sz);
               const ePt = new THREE.Vector3(tr.ex, tr.ey, tr.ez);
               createTracerBeam(sPt, ePt, tracerMat);
-              if (tr.hitWall) {
-                createSparks(ePt, _upVec, wFrame.color, 8);
-                spawnScorchDecal(ePt, _upVec, wFrame.color, 0.9);
+              if (tr.hitWall && trIdx < 2) {
+                createSparks(ePt, _upVec, wFrame.color, 4);
+                if (trIdx === 0) spawnScorchDecal(ePt, _upVec, wFrame.color, 0.9);
               }
             });
           }
@@ -8163,7 +8241,7 @@
           }
           break;
         case 'round_lost':
-          if (duelRoundActive) {
+          if (duelRoundActive && (typeof data.rnd !== 'number' || data.rnd === duelRound)) {
             resolveDuelRoundOutcome(true);
           }
           break;
@@ -8211,7 +8289,7 @@
       if (duelStatusTextEl) duelStatusTextEl.textContent = 'Allocating room code...';
       if (duelHostCodeWrapEl) duelHostCodeWrapEl.classList.add('hidden');
 
-      duelPeer = new window.Peer(`tri-duel-${duelRoomCode}`, { debug: 1 });
+      duelPeer = new window.Peer(`tri-duel-${duelRoomCode}`, PEER_RTC_CONFIG);
       duelPeer.on('open', () => {
         if (duelRoomCodeTextEl) duelRoomCodeTextEl.textContent = duelRoomCode;
         if (duelHostCodeWrapEl) duelHostCodeWrapEl.classList.remove('hidden');
@@ -8240,9 +8318,9 @@
       duelRoomCode = rawCode;
       if (duelStatusTextEl) duelStatusTextEl.textContent = `Connecting to room ${rawCode}...`;
 
-      duelPeer = new window.Peer(undefined, { debug: 1 });
+      duelPeer = new window.Peer(undefined, PEER_RTC_CONFIG);
       duelPeer.on('open', () => {
-        const conn = duelPeer.connect(`tri-duel-${rawCode}`, { reliable: true });
+        const conn = duelPeer.connect(`tri-duel-${rawCode}`, { reliable: false });
         setupDuelConnection(conn);
       });
       duelPeer.on('error', (err) => {
@@ -9783,9 +9861,11 @@
       if (waveLabelTextEl) {
         waveLabelTextEl.textContent = isBossWave ? `ROUND ${currentWave} RIVAL` : `ROUND ${currentWave} SCOUT`;
       }
+      keyHintsHideTimer = currentWave === 1 ? 4.0 : 0;
       if (keyHintsBannerEl) {
         keyHintsBannerEl.classList.toggle('hidden', currentWave > 1);
       }
+      radarRenderAccum = 1.0;
       if (botCountTextEl) botCountTextEl.textContent = 'PREPARING...';
 
       clearTransientFX();
@@ -9843,6 +9923,8 @@
       currentWave = waveNum;
       waveSpawning = false;
       roundPhase = 'combat';
+      keyHintsHideTimer = 0;
+      if (keyHintsBannerEl) keyHintsBannerEl.classList.add('hidden');
       if (waveTextEl) waveTextEl.textContent = currentWave;
       if (roundBannerEl) roundBannerEl.classList.add('hidden');
 
@@ -11166,8 +11248,11 @@
       }
     }
 
-    function renderTacticalRadar() {
+    function renderTacticalRadar(delta = 0, force = false) {
       if (!radarCtx || !radarCanvasEl || !camera) return;
+      radarRenderAccum += delta;
+      if (!force && radarRenderAccum < 0.05) return;
+      radarRenderAccum = 0;
 
       const w = radarCanvasEl.width;
       const h = radarCanvasEl.height;
@@ -13481,6 +13566,7 @@
       isPaused = false;
       isGameActive = true;
       setGameplayHUDVisible(true);
+      if (document.body) document.body.classList.remove('modal-open');
       if (pauseScreenEl) pauseScreenEl.classList.add('hidden');
       if (controlsModalEl) controlsModalEl.classList.add('hidden');
       safeLockControls();
@@ -13513,6 +13599,7 @@
       isPaused = false;
       isGameActive = true;
       setGameplayHUDVisible(true);
+      if (document.body) document.body.classList.remove('modal-open');
       if (startScreenEl) startScreenEl.classList.add('hidden');
       if (pauseScreenEl) pauseScreenEl.classList.add('hidden');
       if (controlsModalEl) controlsModalEl.classList.add('hidden');
@@ -13622,6 +13709,7 @@
       canShoot = true;
       if (boonOverlayEl) boonOverlayEl.classList.add('hidden');
       if (roundBannerEl) roundBannerEl.classList.add('hidden');
+      keyHintsHideTimer = 4.0;
       if (keyHintsBannerEl) keyHintsBannerEl.classList.remove('hidden');
 
       dashCooldown = 0;
@@ -14802,8 +14890,14 @@
         updateProjectiles(simDelta);
         updateNovaEffects(simDelta);
         updateParticles(simDelta);
-        renderTacticalRadar();
+        renderTacticalRadar(rawDelta);
       } else if (roundPhase === 'starting') {
+        if (keyHintsHideTimer > 0) {
+          keyHintsHideTimer -= rawDelta;
+          if (keyHintsHideTimer <= 0 && keyHintsBannerEl) {
+            keyHintsBannerEl.classList.add('hidden');
+          }
+        }
         roundCountdownTimer -= rawDelta;
         const countDisp = Math.max(1, Math.ceil(roundCountdownTimer));
         if (countDisp !== lastRoundCountdownDisplay) {
@@ -14823,7 +14917,7 @@
         updateSoloMagic(rawDelta);
         updatePowerups(rawDelta);
         updateParticles(rawDelta);
-        renderTacticalRadar();
+        renderTacticalRadar(rawDelta);
       } else {
         let timeScale = roundPhase === 'slowmo' ? 0.40 : 1.0;
         if (roundPhase === 'combat') {
@@ -14851,7 +14945,7 @@
         updatePowerups(simDelta);
         updateNovaEffects(simDelta);
         updateParticles(simDelta);
-        renderTacticalRadar();
+        renderTacticalRadar(rawDelta);
       }
 
       if (renderWithBloom) {
