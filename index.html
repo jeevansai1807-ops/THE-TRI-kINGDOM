@@ -35,6 +35,13 @@
       width: 100%;
       height: 100%;
       z-index: 1;
+      pointer-events: auto;
+    }
+
+    #canvas-container canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
     }
 
     /* Screen Vignette Effects */
@@ -746,7 +753,8 @@
       height: 100%;
       background: rgba(10, 16, 30, 0.38);
       backdrop-filter: blur(7px);
-      z-index: 100;
+      z-index: 200;
+      pointer-events: auto;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -755,7 +763,7 @@
     }
 
     .hidden { display: none !important; }
-    .modal-overlay.hidden { display: none !important; }
+    .modal-overlay.hidden { display: none !important; pointer-events: none !important; }
 
     .modal-card {
       background: rgba(15, 23, 42, 0.78);
@@ -768,6 +776,16 @@
       width: 92%;
       text-align: center;
       position: relative;
+      z-index: 2;
+      pointer-events: auto;
+    }
+
+    .modal-card button,
+    .modal-card input,
+    .boon-modal-card button {
+      position: relative;
+      z-index: 2;
+      pointer-events: auto;
     }
 
     .settings-panel {
@@ -1004,11 +1022,32 @@
     }
 
     .kingdom-item {
-      background: rgba(30, 41, 59, 0.6);
-      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(30, 41, 59, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 8px;
-      padding: 12px 8px;
+      padding: 12px 10px;
       font-size: 12px;
+      font-family: 'Rajdhani', sans-serif;
+      text-align: center;
+      cursor: pointer;
+      pointer-events: auto;
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+    }
+
+    .kingdom-item:hover {
+      transform: translateY(-2px);
+      background: rgba(30, 41, 59, 0.9);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    .kingdom-item.selected {
+      background: rgba(30, 41, 59, 0.95);
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.35), inset 0 0 12px rgba(255, 255, 255, 0.08);
+      transform: translateY(-2px);
+    }
+
+    .kingdom-item p {
+      color: #cbd5e1;
     }
 
     .kingdom-item h4 {
@@ -1678,6 +1717,29 @@
       text-align: center;
     }
 
+    /* Hide combat HUD, reticle, vignettes, and floating banners cleanly while on Start Screen / Menu */
+    body.menu-active #canvas-container {
+      pointer-events: none;
+    }
+
+    body.menu-active #hud,
+    body.menu-active #crosshair-container,
+    body.menu-active #floating-text-container,
+    body.menu-active #round-banner,
+    body.menu-active #boss-hud-container,
+    body.menu-active #damage-vignette,
+    body.menu-active #speed-vignette {
+      display: none !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+
+    body.modal-open #crosshair-container {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+
     /* Online 1v1 Magic Duel Mode UI */
     body.mode-duel .ai-feed-panel,
     body.mode-duel .bot-counter-box,
@@ -1873,7 +1935,7 @@
   <!-- PeerJS (Browser-to-Browser WebRTC P2P for 1v1 Magic Duel) -->
   <script defer src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
-<body>
+<body class="menu-active">
 
   <!-- WebGL Canvas Container -->
   <div id="canvas-container"></div>
@@ -1885,7 +1947,7 @@
   <div id="speed-vignette"></div>
 
   <!-- Center Crosshair & Hitmarker -->
-  <div id="crosshair-container">
+  <div id="crosshair-container" class="hidden">
     <div class="ch-dot"></div>
     <div class="ch-line ch-line-t"></div>
     <div class="ch-line ch-line-b"></div>
@@ -1895,10 +1957,10 @@
   </div>
 
   <!-- Floating Damage Text Container -->
-  <div id="floating-text-container"></div>
+  <div id="floating-text-container" class="hidden"></div>
 
   <!-- In-Game Fantasy HUD -->
-  <div id="hud">
+  <div id="hud" class="hidden">
     <div class="hud-top">
       <!-- Top-Left: Live AI Adaptation Feed & Shared Tactic Weights -->
       <div class="ai-feed-panel">
@@ -2193,7 +2255,7 @@
   </div>
 
   <!-- Live-Background Start Screen -->
-  <div id="start-screen" class="modal-overlay">
+  <div id="start-screen" class="modal-overlay" style="z-index: 210;">
     <div class="modal-card">
       <h1 class="modal-h1">TRI-KINGDOM SPARRING ARENA</h1>
       <p class="modal-sub">Adaptive Beastfolk Combat &bull; Kingdom Rivals &bull; Endless Rounds</p>
@@ -2207,18 +2269,18 @@
       </div>
 
       <div class="kingdom-grid">
-        <div class="kingdom-item k-ursine">
+        <button type="button" id="kingdom-card-ursine" class="kingdom-item k-ursine selected" data-kingdom="ursine">
           <h4>URSINE BASTION</h4>
           <p>Bear Vanguards: Front shields &amp; close rushers.</p>
-        </div>
-        <div class="kingdom-item k-lupine">
+        </button>
+        <button type="button" id="kingdom-card-lupine" class="kingdom-item k-lupine" data-kingdom="lupine">
           <h4>LUPINE WATCH</h4>
           <p>Wolf Tacticians: Support auras &amp; agile flanking.</p>
-        </div>
-        <div class="kingdom-item k-avian">
+        </button>
+        <button type="button" id="kingdom-card-avian" class="kingdom-item k-avian" data-kingdom="avian">
           <h4>AVIAN SPIRES</h4>
           <p>Falcon Rangers: High-ground laser snipers.</p>
-        </div>
+        </button>
       </div>
 
       <div class="settings-panel">
@@ -2249,7 +2311,7 @@
   </div>
 
   <!-- Online 1v1 Magic Duel Lobby Modal (PeerJS P2P) -->
-  <div id="duel-lobby-modal" class="modal-overlay hidden" style="z-index: 165;">
+  <div id="duel-lobby-modal" class="modal-overlay hidden" style="z-index: 240;">
     <div class="modal-card" style="max-width: 540px;">
       <h1 class="modal-h1" style="font-size: 30px;">1V1 MAGIC DUEL</h1>
       <p class="modal-sub" style="margin-bottom: 16px;">Best-of-3 Peer-to-Peer Spellcasting Arena &bull; Zero Server Needed</p>
@@ -2287,7 +2349,7 @@
   </div>
 
   <!-- 1v1 Magic Duel Match Result & Rematch Modal -->
-  <div id="duel-result-screen" class="modal-overlay hidden" style="z-index: 170;">
+  <div id="duel-result-screen" class="modal-overlay hidden" style="z-index: 245;">
     <div class="modal-card">
       <h1 id="duel-result-title" class="modal-h1" style="font-size: 38px;">VICTORY</h1>
       <p id="duel-result-sub" class="modal-sub" style="margin-bottom: 18px;">ARCANE DUEL CONCLUDED &bull; 2 - 1</p>
@@ -2313,7 +2375,7 @@
   </div>
 
   <!-- Clean Pause Menu Overlay (Opened automatically on PointerLock release / Esc / M) -->
-  <div id="pause-screen" class="modal-overlay hidden" style="z-index: 150;">
+  <div id="pause-screen" class="modal-overlay hidden" style="z-index: 220;">
     <div class="modal-card" style="max-width: 480px;">
       <h1 class="modal-h1" style="font-size: 32px;">SPARRING PAUSED</h1>
       <p id="pause-sub-text" class="modal-sub" style="margin-bottom: 18px;">ROUND 1 &bull; 0 VANQUISHED</p>
@@ -2329,7 +2391,7 @@
   </div>
 
   <!-- Clean Controls Modal -->
-  <div id="controls-modal" class="modal-overlay hidden" style="z-index: 180;">
+  <div id="controls-modal" class="modal-overlay hidden" style="z-index: 260;">
     <div class="modal-card" style="max-width: 660px;">
       <h2 class="modal-h1" style="font-size: 28px;">COMBAT CONTROLS</h2>
       <p class="modal-sub" style="margin-bottom: 18px;">Tri-Kingdom Arsenal &amp; Mobility Tech</p>
@@ -2382,7 +2444,7 @@
   </div>
 
   <!-- Between-Wave Kingdom Boons Selection Overlay -->
-  <div id="boon-overlay" class="modal-overlay hidden" style="z-index: 160;">
+  <div id="boon-overlay" class="modal-overlay hidden" style="z-index: 230;">
     <div class="boon-modal-card">
       <div style="font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #38bdf8; text-transform: uppercase;">ROUND CLEARED &bull; CHOOSE YOUR BLESSING</div>
       <h2 id="boon-modal-title" style="font-family: 'Cinzel', serif; font-size: 28px; color: #fbbf24; margin-top: 6px;">KINGDOM BOONS</h2>
@@ -2392,7 +2454,7 @@
   </div>
 
   <!-- End-of-Run Summary / Game Over Screen Modal -->
-  <div id="gameover-screen" class="modal-overlay hidden">
+  <div id="gameover-screen" class="modal-overlay hidden" style="z-index: 245;">
     <div class="modal-card gameover-theme">
       <h1 class="modal-h1">RUN CONCLUDED</h1>
       <p class="modal-sub">END-OF-RUN COMBAT SUMMARY</p>
@@ -4266,6 +4328,228 @@
     /* =====================================================================
        INITIALIZATION & SCENE SETUP
        ===================================================================== */
+    let menuListenersBound = false;
+    let gameplayListenersBound = false;
+    let selectedKingdomId = 'ursine';
+
+    function selectKingdomCard(kingdomId) {
+      selectedKingdomId = kingdomId || 'ursine';
+      try {
+        const cards = document.querySelectorAll('.kingdom-item');
+        cards.forEach(c => {
+          c.classList.toggle('selected', c.dataset && c.dataset.kingdom === selectedKingdomId);
+        });
+      } catch (err) {}
+    }
+
+    function setGameplayHUDVisible(visible) {
+      try {
+        if (document.body) {
+          document.body.classList.toggle('menu-active', !visible);
+          if (visible) document.body.classList.remove('modal-open');
+        }
+        const hudEl = document.getElementById('hud');
+        const chContainer = document.getElementById('crosshair-container');
+        const floatContainer = document.getElementById('floating-text-container');
+        if (hudEl) hudEl.classList.toggle('hidden', !visible);
+        if (chContainer) chContainer.classList.toggle('hidden', !visible);
+        if (floatContainer) floatContainer.classList.toggle('hidden', !visible);
+      } catch (err) {
+        console.warn('[HUD] Visibility toggle failed:', err);
+      }
+    }
+
+    function bindMenuListeners() {
+      if (menuListenersBound) return;
+      menuListenersBound = true;
+
+      const bindSafe = (id, eventName, handler) => {
+        try {
+          const el = document.getElementById(id);
+          if (!el) {
+            console.warn(`[MenuInit] Missing element #${id}`);
+            return null;
+          }
+          el.addEventListener(eventName, (e) => {
+            try {
+              handler(e, el);
+            } catch (err) {
+              console.error(`[Menu] Handler error for #${id} (${eventName}):`, err);
+            }
+          });
+          return el;
+        } catch (err) {
+          console.error(`[MenuInit] Failed to bind #${id}:`, err);
+          return null;
+        }
+      };
+
+      try {
+        loadSettings();
+      } catch (err) {
+        console.warn('[MenuInit] Settings load warning:', err);
+      }
+
+      bindSafe('start-btn', 'click', () => startGameplay());
+      bindSafe('open-controls-btn', 'click', () => openControlsModal('start'));
+      bindSafe('close-controls-btn', 'click', () => closeControlsModal());
+
+      bindSafe('setting-sens-slider', 'input', (_e, el) => {
+        mouseSensitivity = parseFloat(el.value) || 1.0;
+        if (controls) controls.pointerSpeed = mouseSensitivity;
+        if (settingSensValEl) settingSensValEl.textContent = `${mouseSensitivity.toFixed(1)}x`;
+        saveSettings();
+      });
+
+      bindSafe('setting-audio-btn', 'click', () => {
+        try { audio.init(); } catch (err) { console.warn('[Audio] Init skipped:', err); }
+        audio.toggle();
+        syncAudioButtonsUI();
+        saveSettings();
+      });
+
+      bindSafe('setting-gfx-btn', 'click', () => {
+        graphicsQuality = graphicsQuality === 'high' ? 'low' : 'high';
+        applyGraphicsQuality(true);
+        saveSettings();
+      });
+
+      try {
+        const kingdomCards = document.querySelectorAll('.kingdom-item');
+        if (!kingdomCards || kingdomCards.length === 0) {
+          console.warn('[MenuInit] Missing .kingdom-item cards');
+        } else {
+          kingdomCards.forEach(card => {
+            card.addEventListener('click', () => {
+              try {
+                selectKingdomCard(card.dataset ? card.dataset.kingdom : 'ursine');
+                try { audio.init(); audio.playWeaponSwap(); } catch (err) {}
+              } catch (err) {
+                console.error('[Menu] Kingdom card click error:', err);
+              }
+            });
+          });
+        }
+      } catch (err) {
+        console.error('[MenuInit] Failed binding kingdom cards:', err);
+      }
+
+      bindSafe('open-duel-lobby-btn', 'click', () => {
+        if (startScreenEl) startScreenEl.classList.add('hidden');
+        if (duelStatusTextEl) duelStatusTextEl.textContent = '';
+        if (duelHostCodeWrapEl) duelHostCodeWrapEl.classList.add('hidden');
+        if (duelLobbyModalEl) duelLobbyModalEl.classList.remove('hidden');
+      });
+
+      bindSafe('duel-create-btn', 'click', () => hostDuelRoom());
+      bindSafe('duel-join-btn', 'click', () => joinDuelRoom());
+      bindSafe('duel-join-input', 'keydown', (e) => {
+        if (e.key === 'Enter' || e.code === 'Enter') joinDuelRoom();
+      });
+      bindSafe('duel-copy-code-btn', 'click', (_e, btn) => {
+        if (!duelRoomCode) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(duelRoomCode).catch(() => {});
+        }
+        btn.textContent = 'COPIED!';
+        setTimeout(() => { btn.textContent = 'COPY CODE'; }, 1500);
+      });
+      bindSafe('duel-back-btn', 'click', () => {
+        cleanupDuelNetwork();
+        if (duelLobbyModalEl) duelLobbyModalEl.classList.add('hidden');
+        if (startScreenEl) startScreenEl.classList.remove('hidden');
+      });
+      bindSafe('duel-rematch-btn', 'click', () => {
+        duelRematchSent = true;
+        sendDuelPacket({ t: 'rematch_req' });
+        if (duelOppRematch) {
+          startDuelMatch();
+        } else if (duelRematchStatusEl) {
+          duelRematchStatusEl.textContent = 'Rematch requested! Waiting for opponent...';
+        }
+      });
+      bindSafe('duel-exit-menu-btn', 'click', () => exitDuelToMenu());
+
+      bindSafe('pause-resume-btn', 'click', () => resumeFromPause());
+      bindSafe('pause-restart-btn', 'click', () => {
+        if (gameMode === 'duel') {
+          exitDuelToMenu();
+        } else {
+          resetGame();
+          startGameplay();
+        }
+      });
+      bindSafe('pause-controls-btn', 'click', () => openControlsModal('pause'));
+      bindSafe('pause-reset-ai-btn', 'click', () => {
+        resetAIMemory();
+        clearNemesis();
+        updateStartNemesisBadge();
+        if (pauseAiMsgEl) {
+          pauseAiMsgEl.textContent = 'AI tactic weights & Nemesis memory reset to baseline.';
+        }
+      });
+
+      bindSafe('restart-btn', 'click', () => {
+        resetGame();
+        startGameplay();
+      });
+      bindSafe('gameover-menu-btn', 'click', () => {
+        resetGame();
+        returnToMenu();
+      });
+      bindSafe('menu-btn', 'click', () => {
+        if (controls && controls.isLocked) {
+          controls.unlock();
+        } else if (hasGameStartedOnce && !isGameOver) {
+          openPauseMenu();
+        } else {
+          returnToMenu();
+        }
+      });
+      bindSafe('audio-btn', 'click', () => {
+        try { audio.init(); } catch (err) {}
+        audio.toggle();
+        syncAudioButtonsUI();
+        saveSettings();
+      });
+      bindSafe('reset-ai-memory-btn', 'click', (e) => {
+        e.stopPropagation();
+        resetAIMemory();
+        clearNemesis();
+        updateStartNemesisBadge();
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+        if (e.code === 'Escape') {
+          if (controlsModalEl && !controlsModalEl.classList.contains('hidden')) {
+            closeControlsModal();
+          } else if (duelLobbyModalEl && !duelLobbyModalEl.classList.contains('hidden')) {
+            cleanupDuelNetwork();
+            duelLobbyModalEl.classList.add('hidden');
+            if (startScreenEl) startScreenEl.classList.remove('hidden');
+          }
+        } else if (e.code === 'KeyM') {
+          if (controls && controls.isLocked) {
+            controls.unlock();
+          } else if (controlsModalEl && !controlsModalEl.classList.contains('hidden')) {
+            closeControlsModal();
+          } else if (duelLobbyModalEl && !duelLobbyModalEl.classList.contains('hidden')) {
+            cleanupDuelNetwork();
+            duelLobbyModalEl.classList.add('hidden');
+            if (startScreenEl) startScreenEl.classList.remove('hidden');
+          } else if (pauseScreenEl && !pauseScreenEl.classList.contains('hidden')) {
+            resumeFromPause();
+          } else if (startScreenEl && !startScreenEl.classList.contains('hidden')) {
+            startGameplay();
+          } else if (gameOverScreenEl && !gameOverScreenEl.classList.contains('hidden')) {
+            resetGame();
+            returnToMenu();
+          }
+        }
+      });
+    }
+
     function init() {
       // 1. Scene with bright sky-blue training arena atmosphere & THREE.FogExp2 for depth
       const sceneSky = 0x6bb8f2;
@@ -4353,10 +4637,11 @@
         hasGameStartedOnce = true;
         isPaused = false;
         isGameActive = true;
-        startScreenEl.classList.add('hidden');
+        setGameplayHUDVisible(true);
+        if (startScreenEl) startScreenEl.classList.add('hidden');
         if (pauseScreenEl) pauseScreenEl.classList.add('hidden');
         if (controlsModalEl) controlsModalEl.classList.add('hidden');
-        gameOverScreenEl.classList.add('hidden');
+        if (gameOverScreenEl) gameOverScreenEl.classList.add('hidden');
       });
 
       controls.addEventListener('unlock', () => {
@@ -7019,6 +7304,7 @@
       isPaused = false;
       isGameOver = false;
       isGameActive = true;
+      setGameplayHUDVisible(true);
       beginDuelRound(1);
       safeLockControls();
     }
@@ -10672,6 +10958,7 @@
 
       isChoosingBoon = true;
       isGameActive = false;
+      if (document.body) document.body.classList.add('modal-open');
       moveState.forward = false;
       moveState.backward = false;
       moveState.left = false;
@@ -10713,6 +11000,7 @@
           boonOverlayEl.classList.add('hidden');
           isChoosingBoon = false;
           isGameActive = true;
+          if (document.body) document.body.classList.remove('modal-open');
           audio.playPowerup();
           pushAIFeed(`Kingdom Boon claimed: ${boon.title}`, 'counter');
           spawnFloatingCombatText(`✦ ${boon.title.toUpperCase()}! ✦`, '#fbbf24');
@@ -12451,6 +12739,7 @@
       if (isGameOver || isChoosingBoon) return;
       isPaused = true;
       isGameActive = false;
+      if (document.body) document.body.classList.add('modal-open');
       moveState.forward = false;
       moveState.backward = false;
       moveState.left = false;
@@ -12460,7 +12749,7 @@
       }
       if (pauseAiMsgEl) pauseAiMsgEl.textContent = '';
       if (controlsModalEl) controlsModalEl.classList.add('hidden');
-      startScreenEl.classList.add('hidden');
+      if (startScreenEl) startScreenEl.classList.add('hidden');
       if (pauseScreenEl) pauseScreenEl.classList.remove('hidden');
     }
 
@@ -12468,6 +12757,7 @@
       if (isGameOver) return;
       isPaused = false;
       isGameActive = true;
+      setGameplayHUDVisible(true);
       if (pauseScreenEl) pauseScreenEl.classList.add('hidden');
       if (controlsModalEl) controlsModalEl.classList.add('hidden');
       safeLockControls();
@@ -12475,8 +12765,9 @@
 
     function openControlsModal(fromTarget) {
       controlsReturnTarget = fromTarget || 'start';
+      if (document.body) document.body.classList.add('modal-open');
       if (controlsReturnTarget === 'start') {
-        startScreenEl.classList.add('hidden');
+        if (startScreenEl) startScreenEl.classList.add('hidden');
       } else if (controlsReturnTarget === 'pause' && pauseScreenEl) {
         pauseScreenEl.classList.add('hidden');
       }
@@ -12488,19 +12779,25 @@
       if (controlsReturnTarget === 'pause' && hasGameStartedOnce && !isGameOver) {
         if (pauseScreenEl) pauseScreenEl.classList.remove('hidden');
       } else {
-        startScreenEl.classList.remove('hidden');
+        if (document.body) document.body.classList.remove('modal-open');
+        if (startScreenEl) startScreenEl.classList.remove('hidden');
       }
     }
 
     function startGameplay() {
-      audio.init();
+      try { audio.init(); } catch (err) { console.warn('[Audio] Init skipped:', err); }
       hasGameStartedOnce = true;
       isPaused = false;
       isGameActive = true;
-      startScreenEl.classList.add('hidden');
+      setGameplayHUDVisible(true);
+      if (startScreenEl) startScreenEl.classList.add('hidden');
       if (pauseScreenEl) pauseScreenEl.classList.add('hidden');
       if (controlsModalEl) controlsModalEl.classList.add('hidden');
-      gameOverScreenEl.classList.add('hidden');
+      if (gameOverScreenEl) gameOverScreenEl.classList.add('hidden');
+      if (!scene || !camera) {
+        console.error('[Arena] Cannot enter 3D arena because renderer/scene failed to initialize.');
+        return;
+      }
       if (roundPhase === 'menu') {
         resetCameraForFPS();
         startRound(1);
@@ -12513,6 +12810,7 @@
       isPaused = false;
       isGameActive = false;
       roundPhase = 'menu';
+      setGameplayHUDVisible(false);
       if (offhandGauntletGroup) offhandGauntletGroup.visible = false;
       if (roundBannerEl) roundBannerEl.classList.add('hidden');
       if (boonOverlayEl) boonOverlayEl.classList.add('hidden');
@@ -12732,6 +13030,7 @@
       isPaused = false;
       hasGameStartedOnce = false;
       roundPhase = 'menu';
+      setGameplayHUDVisible(false);
 
       moveState.forward = false;
       moveState.backward = false;
@@ -12741,299 +13040,49 @@
       if (roundBannerEl) roundBannerEl.classList.add('hidden');
       if (pauseScreenEl) pauseScreenEl.classList.add('hidden');
       if (controlsModalEl) controlsModalEl.classList.add('hidden');
-      if (boonOverlayEl) boonOverlayEl.classList.add('hidden');
-      gameOverScreenEl.classList.add('hidden');
-      startScreenEl.classList.remove('hidden');
-      updateStartNemesisBadge();
-    }
-
-    /* =====================================================================
-       PARTICLE FX
-       ===================================================================== */
-    function createBotShatterParticles(origin, type) {
-      const mat = getShatterMat(type);
-
-      for (let i = 0; i < 35; i++) {
-        const pMesh = new THREE.Mesh(sharedFX.shatterGeo, mat);
-        pMesh.userData.sharedGeo = true;
-        pMesh.userData.sharedMat = true;
-        pMesh.position.copy(origin);
-
-        const velocity = new THREE.Vector3(
-          (Math.random() - 0.5) * 16,
-          Math.random() * 12 + 2,
-          (Math.random() - 0.5) * 16
-        );
-
-        scene.add(pMesh);
-        particles.push({ mesh: pMesh, vel: velocity, life: 1.0, decay: Math.random() * 1.5 + 1.2 });
-      }
-    }
-
-    function createSparks(origin, normal, colorHex, count = 10) {
-      const mat = getSparkMat(colorHex);
-      for (let i = 0; i < count; i++) {
-        const pMesh = new THREE.Mesh(sharedFX.sparkGeo, mat);
-        pMesh.userData.sharedGeo = true;
-        pMesh.userData.sharedMat = true;
-        pMesh.position.copy(origin);
-
-        const velocity = normal.clone().multiplyScalar(4.2);
-        velocity.x += (Math.random() - 0.5) * 7.2;
-        velocity.y += Math.random() * 4.5 + 1.2;
-        velocity.z += (Math.random() - 0.5) * 7.2;
-
-        scene.add(pMesh);
-        particles.push({ mesh: pMesh, vel: velocity, life: 0.72, decay: 1.95, bounces: true });
-      }
-    }
-
-    function spawnScorchDecal(origin, normal, colorHex, scale = 1.0) {
-      if (scorchDecalPool.length === 0) return;
-      const entry = scorchDecalPool[scorchPoolIndex];
-      scorchPoolIndex = (scorchPoolIndex + 1) % scorchDecalPool.length;
-
-      if (normal && normal.lengthSq() > 0.001) {
-        _impactNormal.copy(normal).normalize();
-      } else {
-        _impactNormal.copy(_upVec);
-      }
-
-      entry.mesh.position.copy(origin).addScaledVector(_impactNormal, 0.032);
-      entry.mesh.quaternion.setFromUnitVectors(_zAxisVec, _impactNormal);
-      entry.mesh.rotateZ(Math.random() * Math.PI * 2);
-
-      entry.baseScale = (0.78 + Math.random() * 0.44) * scale;
-      entry.mesh.scale.setScalar(entry.baseScale);
-      entry.emberColor.setHex(colorHex || 0xf97316).lerp(entry.charcoalColor, 0.12);
-      entry.mesh.material.color.copy(entry.emberColor);
-      entry.mesh.material.opacity = 0.84;
-      entry.age = 0;
-      entry.lifetime = 3.8;
-      entry.mesh.visible = true;
-    }
-
-    function spawnDustPuff(origin, count = 4, spread = 2.0) {
-      if (particles.length > 260) return;
-      for (let i = 0; i < count; i++) {
-        const dMesh = new THREE.Mesh(sharedFX.dustGeo, sharedFX.dustMat);
-        dMesh.userData.sharedGeo = true;
-        dMesh.userData.sharedMat = true;
-        dMesh.position.set(
-          origin.x + (Math.random() - 0.5) * 0.65,
-          Math.max(0.08, origin.y + Math.random() * 0.25),
-          origin.z + (Math.random() - 0.5) * 0.65
-        );
-        const velocity = new THREE.Vector3(
-          (Math.random() - 0.5) * spread,
-          0.6 + Math.random() * 1.1,
-          (Math.random() - 0.5) * spread
-        );
-        scene.add(dMesh);
-        particles.push({ mesh: dMesh, vel: velocity, life: 0.55, decay: 1.15, isDust: true });
-      }
-    }
-
-    function createImpactRing(origin, normal, colorHex, maxScale = 0.85) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.92,
-        depthWrite: false
-      });
-      const ring = new THREE.Mesh(sharedFX.impactRingGeo, mat);
-      ring.userData.sharedGeo = true;
-      if (normal && normal.lengthSq() > 0.001) {
-        _impactNormal.copy(normal).normalize();
-      } else {
-        _impactNormal.copy(_upVec);
-      }
-      ring.position.copy(origin).addScaledVector(_impactNormal, 0.04);
-      ring.quaternion.setFromUnitVectors(_zAxisVec, _impactNormal);
-      scene.add(ring);
-
-      impactRings.push({
-        mesh: ring,
-        life: 1.0,
-        decay: 3.4,
-        maxScale: maxScale
-      });
-    }
-
-    function updateParticles(delta) {
-      for (let i = particles.length - 1; i >= 0; i--) {
-        const p = particles[i];
-        if (p.isDust) {
-          p.vel.multiplyScalar(Math.exp(-2.8 * delta));
-          p.mesh.position.addScaledVector(p.vel, delta);
-          p.life -= p.decay * delta;
-          if (p.life <= 0) {
-            scene.remove(p.mesh);
-            disposeObject3D(p.mesh);
-            particles.splice(i, 1);
-          } else {
-            const grow = 0.8 + (0.55 - p.life) * 2.4;
-            p.mesh.scale.setScalar(Math.max(0.15, grow * Math.min(1, p.life * 2.1)));
+          const boostVal = dashTimer > 0 ? 0.65 : (weaponOverdriveTimer > 0 ? 0.55 : Math.min(1.0, speedBoostTimer * 0.35));
+          const opStr = boostVal.toFixed(3);
+          if (opStr !== lastSpeedVignetteOpacity) {
+            speedVignetteEl.style.opacity = opStr;
+            lastSpeedVignetteOpacity = opStr;
           }
-          continue;
         }
-
-        p.vel.y -= 25 * delta;
-        p.mesh.position.addScaledVector(p.vel, delta);
-        if (p.bounces && p.mesh.position.y <= 0.06 && p.vel.y < 0) {
-          p.mesh.position.y = 0.06;
-          p.vel.y = -p.vel.y * 0.42;
-          p.vel.x *= 0.72;
-          p.vel.z *= 0.72;
-        }
-        p.life -= p.decay * delta;
-
-        if (p.life <= 0) {
-          scene.remove(p.mesh);
-          disposeObject3D(p.mesh);
-          particles.splice(i, 1);
-        } else {
-          p.mesh.scale.setScalar(Math.max(0.01, p.life));
-        }
+      } else if (speedVignetteEl && lastSpeedVignetteOpacity !== '0') {
+        speedVignetteEl.style.opacity = '0';
+        lastSpeedVignetteOpacity = '0';
       }
 
-      // Cool pooled scorch/ember decals from glowing hot to dark charcoal, then fade cleanly
-      for (let i = 0; i < scorchDecalPool.length; i++) {
-        const d = scorchDecalPool[i];
-        if (!d.mesh.visible) continue;
-        d.age += delta;
-        const frac = d.age / d.lifetime;
-        if (frac >= 1.0) {
-          d.mesh.visible = false;
-        } else {
-          const coolT = Math.min(1.0, frac * 2.6);
-          d.mesh.material.color.copy(d.emberColor).lerp(d.charcoalColor, coolT);
-          d.mesh.material.opacity = frac < 0.65 ? 0.78 - frac * 0.25 : Math.max(0, (1.0 - frac) * 1.75);
-        }
+      const boonSpeedScale = 1 + playerBoons.dashCooldown * 0.12;
+      const sprintScale = speedBoostTimer > 0 ? 1.62 : 1.0;
+      const gravity = activeTrialMode === 'low_gravity' ? 16.5 : 30.0;
+
+      // Weighted movement acceleration + ground friction / gentle air-control momentum
+      const groundFriction = 9.4;
+      const airDrag = 1.65;
+      const damping = Math.exp(-(canJump ? groundFriction : airDrag) * delta);
+      playerVelocity.x *= damping;
+      playerVelocity.z *= damping;
+      playerVelocity.y -= gravity * delta;
+      if (!canJump && playerVelocity.y < lastAirVelY) {
+        lastAirVelY = playerVelocity.y;
       }
 
-      // Subtle drifting arena air dust/pollen motes
-      if (airDustPoints && airDustBasePos) {
-        const posAttr = airDustPoints.geometry.getAttribute('position');
-        const arr = posAttr.array;
-        const count = arr.length / 3;
-        for (let i = 0; i < count; i++) {
-          const idx = i * 3;
-          arr[idx] = airDustBasePos[idx] + Math.sin(animTime * 0.35 + i * 0.9) * 0.65;
-          arr[idx + 1] = airDustBasePos[idx + 1] + Math.cos(animTime * 0.45 + i * 1.3) * 0.42;
-          arr[idx + 2] = airDustBasePos[idx + 2] + Math.sin(animTime * 0.30 + i * 1.7) * 0.65;
-        }
-        posAttr.needsUpdate = true;
+      playerDirection.z = inputActive ? (Number(moveState.forward) - Number(moveState.backward)) : 0;
+      playerDirection.x = inputActive ? (Number(moveState.right) - Number(moveState.left)) : 0;
+      if (playerDirection.lengthSq() > 0) playerDirection.normalize();
+
+      const accel = (canJump ? 68.0 : 14.5) * boonSpeedScale * sprintScale;
+      if (inputActive && (moveState.forward || moveState.backward)) playerVelocity.z -= playerDirection.z * accel * delta;
+      if (inputActive && (moveState.left || moveState.right)) playerVelocity.x -= playerDirection.x * accel * delta;
+
+      if (inputActive) {
+        controls.moveRight(-playerVelocity.x * delta);
+        controls.moveForward(-playerVelocity.z * delta);
       }
 
-      // Update animated impact rings
-      for (let i = impactRings.length - 1; i >= 0; i--) {
-        const r = impactRings[i];
-        r.life -= r.decay * delta;
-        if (r.life <= 0) {
-          scene.remove(r.mesh);
-          disposeObject3D(r.mesh);
-          impactRings.splice(i, 1);
-        } else {
-          const t = 1 - r.life;
-          const s = 1 + t * r.maxScale * 4.2;
-          r.mesh.scale.setScalar(s);
-          r.mesh.material.opacity = Math.max(0, r.life * 0.9);
-        }
-      }
-
-      // Update laser beam tracers
-      for (let i = laserTracers.length - 1; i >= 0; i--) {
-        const t = laserTracers[i];
-        t.life -= delta * 12;
-        if (t.life <= 0) {
-          scene.remove(t.mesh);
-          disposeObject3D(t.mesh);
-          laserTracers.splice(i, 1);
-        } else {
-          t.mesh.scale.set(t.life, t.len || 1, t.life);
-        }
-      }
-    }
-
-    /* =====================================================================
-       PLAYER MOVEMENT WITH SINE-WAVE HEAD-BOB & RECOIL UPDATE
-       ===================================================================== */
-    function triggerPlayerDash() {
-      if (!controls || !controls.isLocked || isGameOver || isChoosingBoon) return;
-      if (dashCooldown > 0) return;
-
-      const maxCd = Math.max(0.9, BASE_DASH_COOLDOWN * Math.pow(0.65, playerBoons.dashCooldown));
-      dashCooldown = maxCd;
-      dashTimer = DASH_DURATION;
-      recentDashTimer = 1.35;
-
-      camera.getWorldDirection(_camForward);
-      _camForward.y = 0;
-      if (_camForward.lengthSq() > 0.0001) _camForward.normalize();
-      _camRight.crossVectors(_camForward, _upVec).normalize();
-
-      dashDir.set(0, 0, 0);
-      if (moveState.forward) dashDir.add(_camForward);
-      if (moveState.backward) dashDir.sub(_camForward);
-      if (moveState.right) dashDir.add(_camRight);
-      if (moveState.left) dashDir.sub(_camRight);
-      if (dashDir.lengthSq() < 0.001) dashDir.copy(_camForward);
-      dashDir.normalize();
-
-      cameraKickFov = Math.max(cameraKickFov, 5.2);
-      const dashOrigin = camera.position.clone().setY(Math.max(0.2, camera.position.y - 1.25));
-      createImpactRing(dashOrigin, _upVec, 0x38bdf8, 1.15);
-      createSparks(dashOrigin, _upVec, 0x7dd3fc, 10);
-
-      audio.playDash();
-      recordPlayerMovementSample(false, 'dash');
-      updateComboAndAbilityHUD();
-    }
-
-    function updatePlayerMovement(delta) {
-      const inputActive = Boolean(controls && controls.isLocked && isGameActive);
-
-      // Update Dash, Parry (tight 0.28s window -> 0.34s recovery), Overdrive & Combo Timers
-      if (dashCooldown > 0) dashCooldown = Math.max(0, dashCooldown - delta);
-      if (recentDashTimer > 0) recentDashTimer = Math.max(0, recentDashTimer - delta);
-      parryCooldown = 0;
-      if (parryActiveTimer > 0) {
-        parryActiveTimer = Math.max(0, parryActiveTimer - delta);
-        if (parryShieldMesh) {
-          parryShieldMesh.rotation.z += delta * 9.0;
-          parryShieldMesh.position.z = THREE.MathUtils.lerp(parryShieldMesh.position.z, -0.84, 1 - Math.exp(-22 * delta));
-          parryShieldMesh.scale.setScalar(1.0 + Math.sin(animTime * 30) * 0.09);
-          parryShieldMesh.material.opacity = 0.78;
-        }
-        if (parryActiveTimer <= 0) {
-          parryRecoveryTimer = PARRY_RECOVERY;
-        }
-      } else if (parryRecoveryTimer > 0) {
-        parryRecoveryTimer = Math.max(0, parryRecoveryTimer - delta);
-        if (parryShieldMesh) {
-          parryShieldMesh.position.z = THREE.MathUtils.lerp(parryShieldMesh.position.z, -0.45, 1 - Math.exp(-14 * delta));
-          parryShieldMesh.scale.setScalar(0.55);
-          parryShieldMesh.material.opacity = 0.18 * (parryRecoveryTimer / PARRY_RECOVERY);
-          if (parryRecoveryTimer <= 0) parryShieldMesh.visible = false;
-        }
-      } else if (parryShieldMesh && parryShieldMesh.visible) {
-        parryShieldMesh.visible = false;
-      }
-      if (weaponSwapAnimTimer > 0) weaponSwapAnimTimer = Math.max(0, weaponSwapAnimTimer - delta);
-      if (weaponOverdriveTimer > 0) weaponOverdriveTimer = Math.max(0, weaponOverdriveTimer - delta);
-      if (comboTimer > 0) {
-        comboTimer = Math.max(0, comboTimer - delta);
-        if (comboTimer <= 0) comboCount = 1;
-      }
-      updateComboAndAbilityHUD();
-
-      // Handle Speed Boost / Dash / Overdrive Vignette Effect
-      const hasAura = speedBoostTimer > 0 || dashTimer > 0 || weaponOverdriveTimer > 0;
-      if (speedBoostTimer > 0) speedBoostTimer = Math.max(0, speedBoostTimer - delta);
-      if (hasAura) {
-        if (speedVignetteEl) {
+      // Apply directional Dash impulse & world-space knockback in world coordinates
+      if (dashTimer > 0) {
+        dashTimer = Math.max(0, dashTimer - delta);
         camera.position.x += dashDir.x * DASH_SPEED * delta;
         camera.position.z += dashDir.z * DASH_SPEED * delta;
       }
@@ -13535,11 +13584,11 @@
        INPUT & EVENT LISTENERS
        ===================================================================== */
     function setupEventListeners() {
+      if (gameplayListenersBound) return;
+      gameplayListenersBound = true;
+
       window.addEventListener('keydown', (e) => {
         if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
-          if (e.target.id === 'duel-join-input' && e.code === 'Enter') {
-            joinDuelRoom();
-          }
           return;
         }
         if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
@@ -13605,33 +13654,6 @@
           case 'KeyI':
             toggleAIDebugOverlay();
             break;
-          case 'Escape':
-            if (controlsModalEl && !controlsModalEl.classList.contains('hidden')) {
-              closeControlsModal();
-            } else if (duelLobbyModalEl && !duelLobbyModalEl.classList.contains('hidden')) {
-              cleanupDuelNetwork();
-              duelLobbyModalEl.classList.add('hidden');
-              startScreenEl.classList.remove('hidden');
-            }
-            break;
-          case 'KeyM':
-            if (controls.isLocked) {
-              controls.unlock();
-            } else if (controlsModalEl && !controlsModalEl.classList.contains('hidden')) {
-              closeControlsModal();
-            } else if (duelLobbyModalEl && !duelLobbyModalEl.classList.contains('hidden')) {
-              cleanupDuelNetwork();
-              duelLobbyModalEl.classList.add('hidden');
-              startScreenEl.classList.remove('hidden');
-            } else if (pauseScreenEl && !pauseScreenEl.classList.contains('hidden')) {
-              resumeFromPause();
-            } else if (!startScreenEl.classList.contains('hidden')) {
-              startGameplay();
-            } else if (!gameOverScreenEl.classList.contains('hidden')) {
-              resetGame();
-              returnToMenu();
-            }
-            break;
         }
       });
 
@@ -13658,8 +13680,8 @@
       });
 
       window.addEventListener('mousedown', (e) => {
-        if (!controls.isLocked || isChoosingBoon) return;
-        audio.init();
+        if (!controls || !controls.isLocked || isChoosingBoon) return;
+        try { audio.init(); } catch (err) {}
 
         if (e.button === 0) {
           playerShoot();
@@ -13670,175 +13692,11 @@
 
       window.addEventListener('contextmenu', (e) => e.preventDefault());
 
-      document.getElementById('start-btn').addEventListener('click', startGameplay);
-
-      const openControlsBtn = document.getElementById('open-controls-btn');
-      if (openControlsBtn) {
-        openControlsBtn.addEventListener('click', () => openControlsModal('start'));
-      }
-
-      const closeControlsBtn = document.getElementById('close-controls-btn');
-      if (closeControlsBtn) {
-        closeControlsBtn.addEventListener('click', closeControlsModal);
-      }
-
-      if (settingSensSliderEl) {
-        settingSensSliderEl.addEventListener('input', () => {
-          mouseSensitivity = parseFloat(settingSensSliderEl.value) || 1.0;
-          if (controls) controls.pointerSpeed = mouseSensitivity;
-          if (settingSensValEl) settingSensValEl.textContent = `${mouseSensitivity.toFixed(1)}x`;
-          saveSettings();
-        });
-      }
-
-      if (settingAudioBtnEl) {
-        settingAudioBtnEl.addEventListener('click', () => {
-          audio.init();
-          audio.toggle();
-          syncAudioButtonsUI();
-          saveSettings();
-        });
-      }
-
-      if (settingGfxBtnEl) {
-        settingGfxBtnEl.addEventListener('click', () => {
-          graphicsQuality = graphicsQuality === 'high' ? 'low' : 'high';
-          applyGraphicsQuality(true);
-          saveSettings();
-        });
-      }
-
-      const pauseResumeBtn = document.getElementById('pause-resume-btn');
-      if (pauseResumeBtn) pauseResumeBtn.addEventListener('click', resumeFromPause);
-
-      const pauseRestartBtn = document.getElementById('pause-restart-btn');
-      if (pauseRestartBtn) {
-        pauseRestartBtn.addEventListener('click', () => {
-          if (gameMode === 'duel') {
-            exitDuelToMenu();
-          } else {
-            resetGame();
-            startGameplay();
+      if (renderer && renderer.domElement) {
+        renderer.domElement.addEventListener('click', () => {
+          if (isGameActive && controls && !controls.isLocked) {
+            safeLockControls();
           }
-        });
-      }
-
-      const openDuelLobbyBtn = document.getElementById('open-duel-lobby-btn');
-      if (openDuelLobbyBtn) {
-        openDuelLobbyBtn.addEventListener('click', () => {
-          startScreenEl.classList.add('hidden');
-          if (duelStatusTextEl) duelStatusTextEl.textContent = '';
-          if (duelHostCodeWrapEl) duelHostCodeWrapEl.classList.add('hidden');
-          if (duelLobbyModalEl) duelLobbyModalEl.classList.remove('hidden');
-        });
-      }
-
-      const duelCreateBtn = document.getElementById('duel-create-btn');
-      if (duelCreateBtn) duelCreateBtn.addEventListener('click', hostDuelRoom);
-
-      const duelJoinBtn = document.getElementById('duel-join-btn');
-      if (duelJoinBtn) duelJoinBtn.addEventListener('click', joinDuelRoom);
-
-      const duelCopyBtn = document.getElementById('duel-copy-code-btn');
-      if (duelCopyBtn) {
-        duelCopyBtn.addEventListener('click', () => {
-          if (!duelRoomCode) return;
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(duelRoomCode).catch(() => {});
-          }
-          duelCopyBtn.textContent = 'COPIED!';
-          setTimeout(() => { duelCopyBtn.textContent = 'COPY CODE'; }, 1500);
-        });
-      }
-
-      const duelBackBtn = document.getElementById('duel-back-btn');
-      if (duelBackBtn) {
-        duelBackBtn.addEventListener('click', () => {
-          cleanupDuelNetwork();
-          if (duelLobbyModalEl) duelLobbyModalEl.classList.add('hidden');
-          startScreenEl.classList.remove('hidden');
-        });
-      }
-
-      const duelRematchBtn = document.getElementById('duel-rematch-btn');
-      if (duelRematchBtn) {
-        duelRematchBtn.addEventListener('click', () => {
-          duelRematchSent = true;
-          sendDuelPacket({ t: 'rematch_req' });
-          if (duelOppRematch) {
-            startDuelMatch();
-          } else if (duelRematchStatusEl) {
-            duelRematchStatusEl.textContent = 'Rematch requested! Waiting for opponent...';
-          }
-        });
-      }
-
-      const duelExitMenuBtn = document.getElementById('duel-exit-menu-btn');
-      if (duelExitMenuBtn) duelExitMenuBtn.addEventListener('click', exitDuelToMenu);
-
-      const pauseControlsBtn = document.getElementById('pause-controls-btn');
-      if (pauseControlsBtn) {
-        pauseControlsBtn.addEventListener('click', () => openControlsModal('pause'));
-      }
-
-      const pauseResetAiBtn = document.getElementById('pause-reset-ai-btn');
-      if (pauseResetAiBtn) {
-        pauseResetAiBtn.addEventListener('click', () => {
-          resetAIMemory();
-          clearNemesis();
-          updateStartNemesisBadge();
-          if (pauseAiMsgEl) {
-            pauseAiMsgEl.textContent = 'AI tactic weights & Nemesis memory reset to baseline.';
-          }
-        });
-      }
-
-      document.getElementById('restart-btn').addEventListener('click', () => {
-        resetGame();
-        startGameplay();
-      });
-
-      renderer.domElement.addEventListener('click', () => {
-        if (isGameActive && controls && !controls.isLocked) {
-          safeLockControls();
-        }
-      });
-
-      const gameoverMenuBtn = document.getElementById('gameover-menu-btn');
-      if (gameoverMenuBtn) {
-        gameoverMenuBtn.addEventListener('click', () => {
-          resetGame();
-          returnToMenu();
-        });
-      }
-
-      const menuBtn = document.getElementById('menu-btn');
-      if (menuBtn) {
-        menuBtn.addEventListener('click', () => {
-          if (controls && controls.isLocked) {
-            controls.unlock();
-          } else if (hasGameStartedOnce && !isGameOver) {
-            openPauseMenu();
-          } else {
-            returnToMenu();
-          }
-        });
-      }
-
-      audioBtnEl.addEventListener('click', () => {
-        audio.init();
-        audio.toggle();
-        syncAudioButtonsUI();
-        saveSettings();
-      });
-
-      const resetMemoryBtn = document.getElementById('reset-ai-memory-btn');
-      if (resetMemoryBtn) {
-        resetMemoryBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          resetAIMemory();
-          clearNemesis();
-          updateStartNemesisBadge();
         });
       }
 
@@ -13984,10 +13842,23 @@
       }
     }
 
+    function bootstrapArenaApp() {
+      try {
+        bindMenuListeners();
+      } catch (err) {
+        console.error('[MenuInit] Unexpected menu bootstrap failure:', err);
+      }
+      try {
+        init();
+      } catch (err) {
+        console.error('[ArenaInit] 3D initialization error (menus remain active):', err);
+      }
+    }
+
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', init);
+      document.addEventListener('DOMContentLoaded', bootstrapArenaApp);
     } else {
-      init();
+      bootstrapArenaApp();
     }
   </script>
 </body>
