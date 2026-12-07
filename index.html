@@ -1740,17 +1740,13 @@
       pointer-events: none !important;
     }
 
-    /* Online 1v1 Magic Duel Mode UI */
+    /* Online 1v1 Magic Duel Mode UI (Keep Full Arsenal, Mana, Spells, Solar Nova & Radar Active!) */
     body.mode-duel .ai-feed-panel,
     body.mode-duel .bot-counter-box,
     body.mode-duel .score-badge,
     body.mode-duel .combo-contested-row,
     body.mode-duel #boss-hud-container,
-    body.mode-duel #nova-ability-card,
     body.mode-duel #ally-ability-card,
-    body.mode-duel #mana-vitals-wrap,
-    body.mode-duel #spell-hud-row,
-    body.mode-duel #radar-wrap,
     body.mode-duel #boon-pills {
       display: none !important;
     }
@@ -2382,11 +2378,15 @@
         </div>
       </div>
 
-      <div style="font-size: 12px; color: #cbd5e1; margin-bottom: 14px; line-height: 1.45;">
-        Loadout: <strong style="color: #f97316;">[1] Solar Bolt</strong> &bull;
-        <strong style="color: #c084fc;">[2] Astral Beam</strong> &bull;
-        <strong style="color: #10b981;">[3] Earth Bastion</strong> &bull;
-        <strong style="color: #7dd3fc;">[E] Arcane Parry</strong>
+      <div style="font-size: 12px; color: #cbd5e1; margin-bottom: 14px; line-height: 1.55;">
+        Full Arsenal:
+        <strong style="color: #38bdf8;">[1] Solar Rifle</strong> &bull;
+        <strong style="color: #f97316;">[2] Scattergun</strong> &bull;
+        <strong style="color: #c084fc;">[3] Arc Lance</strong> &bull;
+        <strong style="color: #fb923c;">[F/C/V] Rune Spells</strong> &bull;
+        <strong style="color: #fb7185;">[X] Blood-Price</strong> &bull;
+        <strong style="color: #fde047;">[E] Parry</strong> &bull;
+        <strong style="color: #facc15;">[RMB] Solar Nova</strong>
       </div>
 
       <button id="duel-back-btn" class="btn-secondary" style="width: 100%;">BACK TO MENU</button>
@@ -7208,8 +7208,7 @@
     }
 
     function applyWeaponFrameVisuals() {
-      const isDuel = gameMode === 'duel';
-      const sourceTable = isDuel ? MAGIC_SPELLS : WEAPON_FRAMES;
+      const sourceTable = WEAPON_FRAMES;
       const frame = sourceTable[activeWeaponId] || sourceTable.rifle;
 
       ['rifle', 'scattergun', 'lance'].forEach(id => {
@@ -7262,9 +7261,7 @@
       if (weaponFrameTitleEl) weaponFrameTitleEl.textContent = frame.name;
       if (weaponFrameTypeEl) weaponFrameTypeEl.textContent = frame.subtitle;
 
-      const pillLabels = isDuel
-        ? { rifle: '1 BOLT', scattergun: '2 BEAM', lance: '3 BASTION' }
-        : { rifle: '1 RIFLE', scattergun: '2 SCATTER', lance: '3 LANCE' };
+      const pillLabels = { rifle: '1 RIFLE', scattergun: '2 SCATTER', lance: '3 LANCE' };
 
       ['rifle', 'scattergun', 'lance'].forEach(id => {
         const pill = document.getElementById(`wmode-${id}`);
@@ -7277,7 +7274,7 @@
 
     function switchWeaponFrame(frameId) {
       if (!isGameActive || isPaused || isGameOver || isChoosingBoon) return;
-      const sourceTable = gameMode === 'duel' ? MAGIC_SPELLS : WEAPON_FRAMES;
+      const sourceTable = WEAPON_FRAMES;
       if (!sourceTable[frameId] || activeWeaponId === frameId || arcLanceChargeTimer > 0) return;
       activeWeaponId = frameId;
       weaponSwapAnimTimer = 0.28;
@@ -7286,6 +7283,9 @@
       heatVentTimer = 0;
       applyWeaponFrameVisuals();
       audio.playWeaponSwap();
+      if (gameMode === 'duel') {
+        sendDuelPacket({ t: 'weapon', weapon: frameId });
+      }
       spawnFloatingCombatText(`${sourceTable[frameId].name}`, '#' + sourceTable[frameId].color.toString(16).padStart(6, '0'));
     }
 
@@ -7406,14 +7406,32 @@
         ud.tacHaloRing.material.emissive.setHex(0xe11d48);
       }
 
+      // Attach visible golden Parry Shield on remote opponent when [E] Parry is active
+      const oppParryShield = new THREE.Mesh(
+        new THREE.RingGeometry(0.32, 0.88, 6),
+        new THREE.MeshBasicMaterial({
+          color: 0xfde047,
+          transparent: true,
+          opacity: 0.78,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      oppParryShield.position.set(0, 1.35, 0.78);
+      oppParryShield.visible = false;
+      mesh.add(oppParryShield);
+
       remoteOpponent = {
         mesh,
+        parryShield: oppParryShield,
         hp: 100,
         shield: 25,
         targetPos: new THREE.Vector3(0, PLAYER_HEIGHT, spawnZ),
         targetYaw: duelIsHost ? 0 : Math.PI,
         stridePhase: 0,
         isDashing: false,
+        wasDashing: false,
         windup: false,
         castTimer: 0,
         activeSpell: 'rifle',
@@ -7646,6 +7664,18 @@
       duelBeamWindupTimer = 0;
       duelMana = DUEL_MAX_MANA;
       duelChannelCooldown = 0;
+      playerMana = MAX_AETHER_MANA;
+      currentAmmo = MAX_AMMO;
+      isReloading = false;
+      reloadTimer = 0;
+      novaCharge = 0;
+      aetherSurgeTimer = 0;
+      manaBarFlashTimer = 0;
+      bloodFlashTimer = 0;
+      spellCooldowns.ignis = 0;
+      spellCooldowns.bastion = 0;
+      spellCooldowns.chain = 0;
+      offhandCastTimer = 0;
       playerHealth = 100;
       playerShield = 25;
       dashCooldown = 0;
@@ -7676,8 +7706,10 @@
       if (roundBannerEl) roundBannerEl.classList.add('hidden');
       updateHealthUI();
       updateAmmoUI();
+      updateManaHUD();
+      updateComboAndAbilityHUD();
       updateDuelScoreboardUI();
-      spawnFloatingCombatText(`✦ ROUND ${roundNum} — CAST! ✦`, '#c084fc');
+      spawnFloatingCombatText(`✦ ROUND ${roundNum} — FIGHT! ✦`, '#c084fc');
     }
 
     function startDuelMatch() {
@@ -7769,32 +7801,9 @@
       }
       if (duelLastCastTimer > 0) duelLastCastTimer = Math.max(0, duelLastCastTimer - delta);
 
-      // Astral Beam 0.26s windup completion
-      if (duelBeamWindupTimer > 0) {
-        duelBeamWindupTimer -= delta;
-        if (duelBeamWindupTimer <= 0 && duelRoundActive) {
-          duelBeamWindupTimer = 0;
-          audio.playArcLanceShoot();
-          recoilPosKick.set(0, 0.05, 0.12);
-          recoilRotKick.set(0.20, 0, 0);
-          addCameraPitch(0.032);
-          cameraRecoilPitch = 0.032;
-          camera.getWorldDirection(_camForward);
-          const origin = camera.position.clone().addScaledVector(_camForward, 0.45);
-          fireDuelAstralBeam(origin, _camForward, true, false);
-          sendDuelPacket({
-            t: 'cast',
-            spell: 'astral_beam',
-            ox: origin.x, oy: origin.y, oz: origin.z,
-            dx: _camForward.x, dy: _camForward.y, dz: _camForward.z
-          });
-          duelLastCastTimer = 0.30;
-        }
-      }
-
+      // Update Duel Bastions & send local movement/pose telemetry (~30Hz)
       updateDuelBastions(delta);
 
-      // Send local movement/pose telemetry (~30Hz)
       duelStateSendAccum += delta;
       if (duelConnected && duelStateSendAccum >= 0.033) {
         duelStateSendAccum = 0;
@@ -7806,8 +7815,8 @@
           z: Number(camera.position.z.toFixed(3)),
           yaw: Number(_camEuler.y.toFixed(3)),
           dash: dashTimer > 0 ? 1 : 0,
-          windup: duelBeamWindupTimer > 0 ? 1 : 0,
-          cast: duelLastCastTimer > 0 ? 1 : 0,
+          windup: arcLanceChargeTimer > 0 ? 1 : 0,
+          cast: (duelLastCastTimer > 0 || offhandCastTimer > 0) ? 1 : 0,
           parry: parryActiveTimer > 0 ? 1 : 0,
           spell: activeWeaponId,
           hp: playerHealth,
@@ -7815,7 +7824,7 @@
         });
       }
 
-      // Smoothly interpolate & animate Remote Beastfolk Opponent
+      // Smoothly interpolate & animate Remote Beastfolk Opponent (with Parry Shield, Dash FX & Weapon Tint)
       if (remoteOpponent && remoteOpponent.mesh) {
         const opp = remoteOpponent;
         const m = opp.mesh;
@@ -7827,6 +7836,13 @@
         m.position.x = THREE.MathUtils.lerp(m.position.x, opp.targetPos.x, k);
         m.position.y = THREE.MathUtils.lerp(m.position.y, targetFeetY, k);
         m.position.z = THREE.MathUtils.lerp(m.position.z, opp.targetPos.z, k);
+
+        if (opp.isDashing && !opp.wasDashing) {
+          audio.playDash(m.position);
+          createImpactRing(m.position.clone().setY(0.35), _upVec, 0x38bdf8, 1.15);
+          createSparks(m.position.clone().setY(0.8), _upVec, 0x7dd3fc, 10);
+        }
+        opp.wasDashing = opp.isDashing;
 
         // Opponent mesh faces +Z locally; camera yaw 0 looks along -Z, so add Math.PI
         const visualYaw = opp.targetYaw + Math.PI;
@@ -7842,10 +7858,23 @@
           ud.muzzleChargeOrb.visible = opp.windup;
           if (opp.windup) ud.muzzleChargeOrb.scale.setScalar(1.6 + Math.sin(animTime * 28) * 0.35);
         }
+        if (ud.weaponGlowMat) {
+          const wFrame = WEAPON_FRAMES[opp.activeSpell] || WEAPON_FRAMES.rifle;
+          ud.weaponGlowMat.color.setHex(wFrame.color);
+          ud.weaponGlowMat.emissive.setHex(wFrame.emissive);
+        }
+        if (opp.parryShield) {
+          opp.parryShield.visible = opp.parryActive;
+          if (opp.parryActive) {
+            opp.parryShield.rotation.z += delta * 9.0;
+            opp.parryShield.scale.setScalar(1.0 + Math.sin(animTime * 28) * 0.08);
+          }
+        }
         if (ud.dashTelegraphRing) ud.dashTelegraphRing.visible = opp.isDashing;
         if (ud.shadowDisc) {
           ud.shadowDisc.scale.setScalar(1 / (1 + Math.max(0, m.position.y) * 0.45));
         }
+        if (opp.castTimer > 0) opp.castTimer = Math.max(0, opp.castTimer - delta);
 
         if (opp.hitFlashTimer > 0) {
           opp.hitFlashTimer = Math.max(0, opp.hitFlashTimer - delta);
@@ -7901,7 +7930,7 @@
             remoteOpponent.targetYaw = data.yaw;
             remoteOpponent.isDashing = Boolean(data.dash);
             remoteOpponent.windup = Boolean(data.windup);
-            remoteOpponent.castTimer = data.cast ? 0.25 : 0;
+            if (data.cast) remoteOpponent.castTimer = 0.25;
             remoteOpponent.parryActive = Boolean(data.parry);
             remoteOpponent.activeSpell = data.spell || 'rifle';
             if (typeof data.hp === 'number') remoteOpponent.hp = data.hp;
@@ -7909,6 +7938,182 @@
             updateDuelScoreboardUI();
           }
           break;
+        case 'weapon':
+          if (remoteOpponent) {
+            remoteOpponent.activeSpell = data.weapon || 'rifle';
+          }
+          break;
+        case 'duel_shot': {
+          const wId = data.weapon || 'rifle';
+          const wFrame = WEAPON_FRAMES[wId] || WEAPON_FRAMES.rifle;
+          const tracerMat = wId === 'scattergun'
+            ? sharedFX.tracerScatterMat
+            : (wId === 'lance' ? sharedFX.tracerLanceMat : sharedFX.tracerMat);
+          if (wId === 'scattergun') audio.playScattergunShoot();
+          else if (wId === 'lance') audio.playArcLanceShoot();
+          else audio.playRaycasterShoot();
+
+          if (remoteOpponent) remoteOpponent.castTimer = 0.24;
+
+          if (Array.isArray(data.tracers)) {
+            data.tracers.forEach(tr => {
+              const sPt = new THREE.Vector3(tr.sx, tr.sy, tr.sz);
+              const ePt = new THREE.Vector3(tr.ex, tr.ey, tr.ez);
+              createTracerBeam(sPt, ePt, tracerMat);
+              if (tr.hitWall) {
+                createSparks(ePt, _upVec, wFrame.color, 8);
+                spawnScorchDecal(ePt, _upVec, wFrame.color, 0.9);
+              }
+            });
+          }
+
+          if (data.dmg > 0 && duelRoundActive) {
+            if (parryActiveTimer > 0) {
+              audio.playParrySuccess(camera.position);
+              hitstopTimer = Math.max(hitstopTimer, 0.035);
+              combatPulseScale = 0.45;
+              cameraKickFov = Math.max(cameraKickFov, 4.0);
+              addAetherMana(25);
+              aetherSurgeTimer = AETHER_SURGE_DURATION;
+              addNovaCharge(18);
+              camera.getWorldDirection(_camForward);
+              const reflectStart = camera.position.clone().addScaledVector(_camForward, 0.7);
+              createSparks(reflectStart, _upVec, 0xfde047, 22);
+              createImpactRing(reflectStart, _camForward, 0xfde047, 1.35);
+              spawnFloatingCombatText('✦ PARRIED SHOT (+25 MANA)! ✦', '#fde047');
+              fireDuelAstralBeam(reflectStart, _camForward, true, true);
+              sendDuelPacket({
+                t: 'parry_beam',
+                ox: reflectStart.x, oy: reflectStart.y, oz: reflectStart.z,
+                dx: _camForward.x, dy: _camForward.y, dz: _camForward.z
+              });
+            } else {
+              applyDuelSelfDamage(data.dmg);
+            }
+          }
+          break;
+        }
+        case 'ignis_orb': {
+          const spawnPos = new THREE.Vector3(data.ox, data.oy, data.oz);
+          audio.playIgnisCast();
+          if (remoteOpponent) remoteOpponent.castTimer = 0.35;
+          const orbGroup = new THREE.Group();
+          const matSet = getProjMatSet(0xf97316);
+          const core = new THREE.Mesh(sharedFX.ignisCoreGeo, matSet.coreMat);
+          core.userData.sharedGeo = true;
+          core.userData.sharedMat = true;
+          const ring = new THREE.Mesh(sharedFX.ignisRingGeo, matSet.ringMat);
+          ring.userData.sharedGeo = true;
+          ring.userData.sharedMat = true;
+          const corona = new THREE.Mesh(sharedFX.ignisCoronaGeo, matSet.haloMat);
+          corona.userData.sharedGeo = true;
+          corona.userData.sharedMat = true;
+          orbGroup.add(core, ring, corona);
+          orbGroup.position.copy(spawnPos);
+          scene.add(orbGroup);
+          ignisOrbs.push({
+            mesh: orbGroup,
+            core,
+            ring,
+            corona,
+            vel: new THREE.Vector3(data.vx, data.vy, data.vz),
+            age: 0,
+            lifetime: 2.8,
+            owner: 'opp'
+          });
+          createSparks(spawnPos, _upVec, 0xf97316, 10);
+          break;
+        }
+        case 'ignis_combo': {
+          const bPos = new THREE.Vector3(data.x, data.y, data.z);
+          audio.playIgnisExplode(bPos, true);
+          createSparks(bPos, _upVec, 0xfde047, 36);
+          createImpactRing(bPos, _upVec, 0xf97316, 3.2);
+          createImpactRing(bPos, _upVec, 0x38bdf8, 2.5);
+          spawnScorchDecal(bPos.clone().setY(0.08), _upVec, 0x38bdf8, 2.6);
+          break;
+        }
+        case 'duel_aoe': {
+          if (data.dmg > 0 && duelRoundActive) {
+            if (parryActiveTimer > 0) {
+              audio.playParrySuccess(camera.position);
+              addAetherMana(25);
+              aetherSurgeTimer = AETHER_SURGE_DURATION;
+              spawnFloatingCombatText('✦ SPELL PARRIED (+25 MANA)! ✦', '#fde047');
+            } else {
+              applyDuelSelfDamage(data.dmg);
+            }
+          }
+          break;
+        }
+        case 'chain_arc': {
+          const sPt = new THREE.Vector3(data.sx, data.sy, data.sz);
+          const ePt = new THREE.Vector3(data.ex, data.ey, data.ez);
+          audio.playChainArc(sPt);
+          if (remoteOpponent) remoteOpponent.castTimer = 0.35;
+          spawnJaggedLightningChain(sPt, ePt, 0x38bdf8);
+          createSparks(ePt, _upVec, 0x7dd3fc, 16);
+          createImpactRing(ePt, _upVec, 0x38bdf8, 1.15);
+          if (data.hitOpp && duelRoundActive) {
+            if (parryActiveTimer > 0) {
+              audio.playParrySuccess(camera.position);
+              addAetherMana(25);
+              aetherSurgeTimer = AETHER_SURGE_DURATION;
+              spawnFloatingCombatText('✦ CHAIN ARC PARRIED (+25 MANA)! ✦', '#fde047');
+            } else {
+              applyDuelSelfDamage(26);
+              spawnFloatingCombatText('⚡ CHAIN ARC HIT!', '#38bdf8');
+            }
+          }
+          break;
+        }
+        case 'overchannel': {
+          const oPt = new THREE.Vector3(data.x, data.y, data.z);
+          audio.playBloodOverchannel();
+          createSparks(oPt, _upVec, 0xef4444, 16);
+          if (remoteOpponent) remoteOpponent.castTimer = 0.3;
+          break;
+        }
+        case 'solar_nova': {
+          const nOrigin = new THREE.Vector3(data.x, data.y, data.z);
+          const nRadius = data.radius || 16;
+          audio.playSolarNova();
+          const sphereMat = new THREE.MeshBasicMaterial({
+            color: 0xfde047,
+            transparent: true,
+            opacity: 0.55,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          });
+          const sphere = new THREE.Mesh(sharedFX.novaSphereGeo, sphereMat);
+          sphere.userData.sharedGeo = true;
+          sphere.position.copy(nOrigin);
+          scene.add(sphere);
+          novaEffects.push({ mesh: sphere, life: 1.0, maxRadius: nRadius });
+          createImpactRing(nOrigin.clone().setY(Math.max(0.15, nOrigin.y - 1.4)), _upVec, 0xfde047, 3.2);
+          createImpactRing(nOrigin.clone().setY(Math.max(0.20, nOrigin.y - 1.2)), _upVec, 0x38bdf8, 2.2);
+          createSparks(nOrigin, _upVec, 0xfde047, 24);
+          if (data.hitOpp && duelRoundActive) {
+            const push = camera.position.clone().sub(nOrigin).setY(0);
+            if (push.lengthSq() > 0.001) push.normalize();
+            else push.set(0, 0, 1);
+            playerKnockbackVel.x += push.x * 16.0;
+            playerKnockbackVel.z += push.z * 16.0;
+            playerVelocity.y = Math.max(playerVelocity.y, 7.5);
+            canJump = false;
+            if (parryActiveTimer > 0) {
+              audio.playParrySuccess(camera.position);
+              addAetherMana(25);
+              applyDuelSelfDamage(14);
+              spawnFloatingCombatText('✦ SOLAR NOVA PARTIAL PARRY! ✦', '#fde047');
+            } else {
+              applyDuelSelfDamage(data.dmg || 38);
+              spawnFloatingCombatText('☀ HIT BY SOLAR NOVA!', '#fde047');
+            }
+          }
+          break;
+        }
         case 'cast':
           if (data.spell === 'solar_bolt') {
             audio.playBotProjectileShoot();
@@ -8569,10 +8774,11 @@
       gunBody.rotation.x = Math.PI / 2;
       gunBody.castShadow = true;
 
-      const gunCoil = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.014, 6, 12), glowMat);
+      const weaponGlowMat = glowMat.clone();
+      const gunCoil = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.014, 6, 12), weaponGlowMat);
       gunCoil.position.set(0, 0, 0.16);
 
-      const muzzleTip = new THREE.Mesh(new THREE.OctahedronGeometry(0.095), glowMat);
+      const muzzleTip = new THREE.Mesh(new THREE.OctahedronGeometry(0.095), weaponGlowMat);
       muzzleTip.position.set(0, 0.01, 0.38);
 
       const muzzleChargeOrb = new THREE.Mesh(sharedFX.chargeOrbGeo, sharedFX.chargeOrbMat);
@@ -8793,7 +8999,8 @@
         dashTelegraphRing,
         bossAegisMesh,
         slamTelegraphMesh,
-        bossHaloRing
+        bossHaloRing,
+        weaponGlowMat
       };
 
       return botGroup;
@@ -9895,82 +10102,8 @@
        PLAYER SHOOTING & RECOIL ENGINE (Raycaster)
        ===================================================================== */
     function playerShoot() {
-      if (!controls.isLocked || isGameOver || isChoosingBoon) return;
-
-      if (gameMode === 'duel') {
-        if (!duelRoundActive || duelMatchOver || duelBeamWindupTimer > 0) return;
-        const spell = MAGIC_SPELLS[activeWeaponId] || MAGIC_SPELLS.rifle;
-        if (!canShoot) return;
-        if (duelMana < spell.manaCost) {
-          audio.playEmptyClick();
-          spawnFloatingCombatText('LOW MANA [R TO CHANNEL]', '#94a3b8');
-          return;
-        }
-        canShoot = false;
-        setTimeout(() => { canShoot = true; }, spell.fireDelayMs);
-        duelMana = Math.max(0, duelMana - spell.manaCost);
-        updateAmmoUI();
-
-        if (muzzleLight) {
-          muzzleLight.color.setHex(spell.color);
-          muzzleLight.intensity = 3.2;
-          setTimeout(() => { if (muzzleLight) muzzleLight.intensity = 0; }, 75);
-        }
-
-        camera.getWorldDirection(_camForward);
-
-        if (activeWeaponId === 'rifle') {
-          // [1] Solar Bolt: High-speed explosive fireball projectile
-          audio.playBotProjectileShoot();
-          barrelKickZ = 0.095;
-          ringSpinBurst = 28.0;
-          ringFlareScale = 1.25;
-          crosshairBloom = Math.min(18, crosshairBloom + 10.0);
-          muzzleFlashTimer = 0.11;
-          if (weaponParts.muzzleFlashRing) {
-            weaponParts.muzzleFlashRing.material.color.setHex(spell.color);
-            weaponParts.muzzleFlashRing.material.opacity = 0.95;
-            weaponParts.muzzleFlashRing.scale.setScalar(0.65);
-            weaponParts.muzzleFlashRing.visible = true;
-          }
-          recoilPosKick.set(0, 0.04, 0.09);
-          recoilRotKick.set(0.16, 0, 0);
-          const origin = camera.position.clone().addScaledVector(_camForward, 0.75);
-          spawnDuelSolarBolt(origin, _camForward, true, false);
-          sendDuelPacket({
-            t: 'cast',
-            spell: 'solar_bolt',
-            ox: origin.x, oy: origin.y, oz: origin.z,
-            dx: _camForward.x, dy: _camForward.y, dz: _camForward.z
-          });
-          duelLastCastTimer = 0.25;
-        } else if (activeWeaponId === 'scattergun') {
-          // [2] Astral Beam: 0.26s windup telegraph before piercing lance
-          duelBeamWindupTimer = 0.26;
-          audio.playParryActivate();
-          spawnFloatingCombatText('⚡ CHARGING ASTRAL BEAM...', '#c084fc');
-        } else {
-          // [3] Earth Bastion: Summon stone cover pillar in front of caster for 6 seconds
-          const flatFwd = _camForward.clone().setY(0);
-          if (flatFwd.lengthSq() < 0.001) flatFwd.set(0, 0, -1);
-          flatFwd.normalize();
-          const spawnPos = camera.position.clone().addScaledVector(flatFwd, 4.0);
-          const maxR = ARENA_RADIUS - 4.2;
-          const rDist = Math.hypot(spawnPos.x, spawnPos.z);
-          if (rDist > maxR) {
-            spawnPos.x *= maxR / rDist;
-            spawnPos.z *= maxR / rDist;
-          }
-          const yaw = Math.atan2(flatFwd.x, flatFwd.z);
-          audio.playPowerup();
-          recoilPosKick.set(0, -0.04, 0.06);
-          spawnEarthBastion(spawnPos.x, spawnPos.z, yaw);
-          sendDuelPacket({ t: 'bastion', x: spawnPos.x, z: spawnPos.z, yaw: yaw });
-          duelLastCastTimer = 0.35;
-          spawnFloatingCombatText('✦ EARTH BASTION (6s) ✦', '#10b981');
-        }
-        return;
-      }
+      if (!controls || !controls.isLocked || isGameOver || isChoosingBoon) return;
+      if (gameMode === 'duel' && (!duelRoundActive || duelMatchOver)) return;
 
       if (isReloading || arcLanceChargeTimer > 0) return;
 
@@ -10078,6 +10211,9 @@
       let primaryHitBot = null;
       let primaryHitPoint = null;
       let hitAnyObstacle = false;
+      const duelTracers = [];
+      let totalDuelDmg = 0;
+      let anyDuelCrit = false;
 
       function resolveRayHit(ndcX, ndcY, tracerMat, isPiercingLance, bossDmgTracker) {
         raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
@@ -10085,7 +10221,7 @@
         raycaster.far = 250;
         const botIntersects = raycaster.intersectObjects(botGroups, true);
         const wallIntersects = raycaster.intersectObjects(obstacleMeshes, true).filter(
-          h => isMeshHierarchyVisible(h.object) && h.point.y >= 0.02
+          h => isMeshHierarchyVisible(h.object) && h.point.y >= 0.02 && !(isPiercingLance && gameMode === 'duel' && h.object.userData && h.object.userData.isBastion)
         );
         const nearestWallDist = wallIntersects.length > 0 ? wallIntersects[0].distance : Infinity;
 
@@ -10103,8 +10239,60 @@
               if (!isPiercingLance) {
                 if (!primaryHitPoint) primaryHitPoint = orbImpactPt;
                 createTracerBeam(tracerStart, orbImpactPt, tracerMat);
+                if (gameMode === 'duel') {
+                  duelTracers.push({ sx: tracerStart.x, sy: tracerStart.y, sz: tracerStart.z, ex: orbImpactPt.x, ey: orbImpactPt.y, ez: orbImpactPt.z, hitWall: false });
+                }
                 return;
               }
+            }
+          }
+        }
+
+        // 1v1 Duel Opponent Raycast Check (Supports Rifle, Scattergun pellets & Piercing Arc Lance)
+        if (gameMode === 'duel' && remoteOpponent && remoteOpponent.mesh && duelRoundActive) {
+          const oppHits = raycaster.intersectObjects([remoteOpponent.mesh], true).filter(h => isMeshHierarchyVisible(h.object));
+          let hitOppPoint = null;
+          let isOppCrit = false;
+          if (oppHits.length > 0 && oppHits[0].distance < nearestWallDist) {
+            hitOppPoint = oppHits[0].point.clone();
+            const oUd = remoteOpponent.mesh.userData || {};
+            isOppCrit = Boolean(
+              (oUd.headGroup && (oppHits[0].object === oUd.headGroup || oppHits[0].object.parent === oUd.headGroup)) ||
+              (oUd.chestCore && oppHits[0].object === oUd.chestCore)
+            );
+          } else {
+            const oppCenter = remoteOpponent.mesh.position.clone().setY(remoteOpponent.mesh.position.y + 1.25);
+            _ray.set(raycaster.ray.origin, raycaster.ray.direction);
+            _ray.closestPointToPoint(oppCenter, _duelBeamClosest);
+            const along = _duelBeamClosest.clone().sub(raycaster.ray.origin).dot(raycaster.ray.direction);
+            if (along > 0 && along < nearestWallDist && _duelBeamClosest.distanceTo(oppCenter) < 1.1) {
+              hitOppPoint = _duelBeamClosest.clone();
+              isOppCrit = hitOppPoint.y > remoteOpponent.mesh.position.y + 1.55;
+            }
+          }
+
+          if (hitOppPoint) {
+            if (isOppCrit) anyDuelCrit = true;
+            let dmg = 0;
+            if (firedWeaponId === 'lance') dmg = isOppCrit ? 44 : 32;
+            else if (firedWeaponId === 'scattergun') {
+              const step = isOppCrit ? 10 : 7;
+              dmg = Math.min(step, Math.max(0, 28 - totalDuelDmg));
+            } else {
+              dmg = isOppCrit ? 22 : 14;
+            }
+            if (dmg > 0) {
+              totalDuelDmg += dmg;
+              remoteOpponent.hitFlashTimer = 0.16;
+              triggerHitmarker(isOppCrit);
+              addNovaCharge(isOppCrit ? 16 : 10);
+              createSparks(hitOppPoint, _upVec, isOppCrit ? 0xfde047 : frame.color, 14);
+              createImpactRing(hitOppPoint, raycaster.ray.direction.clone().negate(), isOppCrit ? 0xfde047 : frame.color, 1.05);
+            }
+            if (!isPiercingLance) {
+              createTracerBeam(tracerStart, hitOppPoint, tracerMat);
+              duelTracers.push({ sx: tracerStart.x, sy: tracerStart.y, sz: tracerStart.z, ex: hitOppPoint.x, ey: hitOppPoint.y, ez: hitOppPoint.z, hitWall: false });
+              return;
             }
           }
         }
@@ -10165,6 +10353,9 @@
             spawnScorchDecal(endPt, lNormal, frame.color, 1.15);
           }
           createTracerBeam(tracerStart, endPt, tracerMat);
+          if (gameMode === 'duel') {
+            duelTracers.push({ sx: tracerStart.x, sy: tracerStart.y, sz: tracerStart.z, ex: endPt.x, ey: endPt.y, ez: endPt.z, hitWall: wallIntersects.length > 0 });
+          }
           return;
         }
 
@@ -10252,6 +10443,9 @@
 
         if (!primaryHitPoint && hitPoint) primaryHitPoint = hitPoint.clone();
         createTracerBeam(tracerStart, hitPoint, tracerMat);
+        if (gameMode === 'duel') {
+          duelTracers.push({ sx: tracerStart.x, sy: tracerStart.y, sz: tracerStart.z, ex: hitPoint.x, ey: hitPoint.y, ez: hitPoint.z, hitWall: wallIntersects.length > 0 && !(hit && hit.distance < nearestWallDist) });
+        }
       }
 
       const bossDmgTracker = { count: 0 };
@@ -10303,6 +10497,17 @@
         }
       }
 
+      if (gameMode === 'duel') {
+        sendDuelPacket({
+          t: 'duel_shot',
+          weapon: firedWeaponId,
+          dmg: totalDuelDmg,
+          crit: anyDuelCrit,
+          tracers: duelTracers
+        });
+        duelLastCastTimer = 0.22;
+      }
+
       if (currentAmmo === 0 && weaponOverdriveTimer <= 0) {
         setTimeout(() => {
           if (currentAmmo === 0 && !isReloading && isGameActive) {
@@ -10313,15 +10518,6 @@
     }
 
     function triggerReload() {
-      if (gameMode === 'duel') {
-        if (!isGameActive || !duelRoundActive || duelChannelCooldown > 0 || duelMana >= DUEL_MAX_MANA) return;
-        duelChannelCooldown = 2.4;
-        duelMana = Math.min(DUEL_MAX_MANA, duelMana + 35);
-        audio.playPowerup();
-        updateAmmoUI();
-        spawnFloatingCombatText('+35 ARCANE MANA', '#38bdf8');
-        return;
-      }
       if (!isGameActive || !controls || !controls.isLocked || isPaused || isGameOver || isChoosingBoon) return;
       if (isReloading || currentAmmo === MAX_AMMO) return;
       isReloading = true;
@@ -10338,23 +10534,6 @@
     }
 
     function updateAmmoUI() {
-      if (gameMode === 'duel') {
-        const manaInt = Math.floor(duelMana);
-        if (ammoCountEl) {
-          ammoCountEl.textContent = manaInt;
-          ammoCountEl.classList.toggle('low', manaInt < 25);
-        }
-        if (ammoMaxEl) ammoMaxEl.textContent = DUEL_MAX_MANA;
-        if (ammoBarEl) {
-          ammoBarEl.style.width = `${Math.max(0, Math.min(100, (duelMana / DUEL_MAX_MANA) * 100))}%`;
-          ammoBarEl.classList.toggle('danger', manaInt < 25);
-        }
-        if (reloadStatusEl) {
-          reloadStatusEl.textContent = duelBeamWindupTimer > 0 ? 'CHARGING...' : 'MANA';
-          reloadStatusEl.classList.toggle('active', duelBeamWindupTimer > 0);
-        }
-        return;
-      }
       if (ammoCountEl) {
         ammoCountEl.textContent = currentAmmo;
         if (currentAmmo <= 6) {
@@ -10614,8 +10793,8 @@
     }
 
     function triggerOffhandSpell(spellKey) {
-      if (gameMode === 'duel') return;
-      if (!isGameActive || !controls.isLocked || isGameOver || isChoosingBoon) return;
+      if (!isGameActive || !controls || !controls.isLocked || isGameOver || isChoosingBoon) return;
+      if (gameMode === 'duel' && (!duelRoundActive || duelMatchOver)) return;
 
       const cfg = OFFHAND_SPELLS[spellKey];
       if (!cfg) return;
@@ -10635,7 +10814,7 @@
       offhandCastTimer = 0.44;
       offhandCastSpell = spellKey;
       offhandCastColor = cfg.color;
-      recordPlayerSpellCast(spellKey);
+      if (gameMode !== 'duel') recordPlayerSpellCast(spellKey);
       updateManaHUD();
 
       const castOrigin = getOffhandCastOrigin();
@@ -10661,16 +10840,22 @@
         orbGroup.position.copy(spawnPos);
         scene.add(orbGroup);
 
+        const vel = _camForward.clone().normalize().multiplyScalar(19.5);
         ignisOrbs.push({
           mesh: orbGroup,
           core,
           ring,
           corona,
-          vel: _camForward.clone().normalize().multiplyScalar(19.5),
+          vel,
           age: 0,
-          lifetime: 2.8
+          lifetime: 2.8,
+          owner: 'self'
         });
         createSparks(castOrigin, _camForward, 0xf97316, 10);
+        if (gameMode === 'duel') {
+          duelLastCastTimer = 0.3;
+          sendDuelPacket({ t: 'ignis_orb', ox: spawnPos.x, oy: spawnPos.y, oz: spawnPos.z, vx: vel.x, vy: vel.y, vz: vel.z });
+        }
       } else if (spellKey === 'bastion') {
         const horizFwd = _camForward.clone().setY(0);
         if (horizFwd.lengthSq() < 0.001) horizFwd.set(0, 0, -1);
@@ -10715,9 +10900,46 @@
         createImpactRing(pos.clone().setY(0.14), _upVec, 0x10b981, 1.6);
         spawnDustPuff(pos.clone().setY(0.22), 6, 3.2);
         spawnFloatingCombatText('▲ TERRA BASTION CONJURED!', '#34d399');
+        if (gameMode === 'duel') {
+          duelLastCastTimer = 0.3;
+          sendDuelPacket({ t: 'bastion', x: pos.x, z: pos.z, yaw });
+        }
       } else if (spellKey === 'chain') {
         audio.playChainArc(camera.position);
         const aimDir = _camForward.clone().normalize();
+        if (gameMode === 'duel') {
+          let hitOpp = false;
+          let endPt = null;
+          if (remoteOpponent && remoteOpponent.mesh && duelRoundActive) {
+            const oppPt = remoteOpponent.mesh.position.clone().setY(remoteOpponent.mesh.position.y + 1.25);
+            const toOpp = oppPt.clone().sub(camera.position);
+            const d = toOpp.length();
+            if (d <= 42 && d > 0.5 && toOpp.divideScalar(d).dot(aimDir) > 0.72 && hasLineOfSight(camera.position, oppPt)) {
+              hitOpp = true;
+              endPt = oppPt;
+              remoteOpponent.hitFlashTimer = 0.2;
+              triggerHitmarker(false);
+              addNovaCharge(14);
+              spawnFloatingCombatText('⚡ CHAIN ARC HIT!', '#38bdf8');
+            }
+          }
+          if (!endPt) {
+            raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+            const wallHits = raycaster.intersectObjects(obstacleMeshes, true).filter(
+              h => isMeshHierarchyVisible(h.object) && h.point.y >= 0.02
+            );
+            endPt = wallHits.length > 0 && wallHits[0].distance < 32
+              ? wallHits[0].point
+              : camera.position.clone().addScaledVector(aimDir, 28);
+            spawnScorchDecal(endPt, _upVec, 0x38bdf8, 0.9);
+          }
+          spawnJaggedLightningChain(castOrigin, endPt, 0x38bdf8);
+          createSparks(endPt, _upVec, 0x7dd3fc, 16);
+          createImpactRing(endPt, _upVec, 0x38bdf8, 1.15);
+          duelLastCastTimer = 0.32;
+          sendDuelPacket({ t: 'chain_arc', sx: castOrigin.x, sy: castOrigin.y, sz: castOrigin.z, ex: endPt.x, ey: endPt.y, ez: endPt.z, hitOpp });
+          return;
+        }
         let primaryIdx = -1;
         let bestScore = -Infinity;
 
@@ -10873,12 +11095,37 @@
 
       if (isWeaponCombo) {
         spawnFloatingCombatText('✦ IGNIS RESONANCE DETONATION! ✦', '#fde047');
+        if (gameMode === 'duel') {
+          sendDuelPacket({ t: 'ignis_combo', x: blastPos.x, y: blastPos.y, z: blastPos.z, weapon: comboWeaponId });
+        }
+      }
+
+      if (gameMode === 'duel' && orb.owner !== 'opp' && remoteOpponent && remoteOpponent.mesh && duelRoundActive) {
+        const oppCenter = remoteOpponent.mesh.position.clone().setY(remoteOpponent.mesh.position.y + 1.25);
+        if (oppCenter.distanceTo(blastPos) <= blastRadius) {
+          const dmg = isWeaponCombo ? 34 : 24;
+          remoteOpponent.hitFlashTimer = 0.2;
+          triggerHitmarker(isWeaponCombo);
+          addNovaCharge(isWeaponCombo ? 20 : 12);
+          sendDuelPacket({ t: 'duel_aoe', kind: 'ignis', dmg, x: blastPos.x, y: blastPos.y, z: blastPos.z });
+        }
+      } else if (gameMode === 'duel' && orb.owner === 'opp' && duelRoundActive) {
+        if (camera.position.distanceTo(blastPos) <= blastRadius) {
+          if (parryActiveTimer > 0) {
+            audio.playParrySuccess(camera.position);
+            addAetherMana(25);
+            aetherSurgeTimer = AETHER_SURGE_DURATION;
+            spawnFloatingCombatText('✦ IGNIS BLAST PARRIED (+25 MANA)! ✦', '#fde047');
+          } else {
+            applyDuelSelfDamage(isWeaponCombo ? 34 : 24);
+          }
+        }
       }
     }
 
     function triggerBloodOverchannel() {
-      if (gameMode === 'duel') return;
       if (!isGameActive || !controls || !controls.isLocked || isGameOver || isChoosingBoon) return;
+      if (gameMode === 'duel' && (!duelRoundActive || duelMatchOver)) return;
       if (playerHealth <= 1) {
         audio.playEmptyClick();
         spawnFloatingCombatText('TOO WEAK FOR BLOOD-PRICE!', '#ef4444');
@@ -10912,11 +11159,15 @@
       const origin = getOffhandCastOrigin();
       createSparks(origin, _upVec, 0xef4444, 14);
       spawnFloatingCombatText(`🩸 BLOOD OVERCHANNEL (-${sacrifice} HP -> +40 MANA)!`, '#fb7185');
+      if (gameMode === 'duel') {
+        updateDuelScoreboardUI();
+        sendDuelPacket({ t: 'hp', hp: playerHealth, sh: playerShield });
+        sendDuelPacket({ t: 'overchannel', x: origin.x, y: origin.y, z: origin.z });
+      }
     }
 
     function renderTacticalRadar() {
       if (!radarCtx || !radarCanvasEl || !camera) return;
-      if (gameMode === 'duel') return;
 
       const w = radarCanvasEl.width;
       const h = radarCanvasEl.height;
@@ -11005,10 +11256,15 @@
         radarCtx.arc(p.x, p.y, Math.max(4, (plat.radius / maxRange) * radius), 0, Math.PI * 2);
         radarCtx.fill();
       }
-      // Player-conjured Terra Bastion walls
+      // Player-conjured Terra Bastion walls & Duel Bastions
       radarCtx.fillStyle = 'rgba(16, 185, 129, 0.85)';
       for (let i = 0; i < soloBastions.length; i++) {
         const p = toRadar(soloBastions[i].pos.x, soloBastions[i].pos.z, false);
+        if (!p) continue;
+        radarCtx.fillRect(p.x - 3.5, p.y - 2.5, 7, 5);
+      }
+      for (let i = 0; i < duelBastions.length; i++) {
+        const p = toRadar(duelBastions[i].group.position.x, duelBastions[i].group.position.z, false);
         if (!p) continue;
         radarCtx.fillRect(p.x - 3.5, p.y - 2.5, 7, 5);
       }
@@ -11037,7 +11293,24 @@
         radarCtx.fill();
       }
 
-      // 4. Enemy Bots (Red dots) & Champion Boss (Gold pulsing diamond)
+      // 4. Enemy Bots (Red dots), Champion Boss (Gold pulsing diamond) & 1v1 Duel Rival
+      if (gameMode === 'duel' && remoteOpponent && remoteOpponent.mesh && duelRoundActive) {
+        const p = toRadar(remoteOpponent.mesh.position.x, remoteOpponent.mesh.position.z, true);
+        if (p) {
+          const pulse = 5.4 + Math.sin(animTime * 7) * 0.9;
+          radarCtx.fillStyle = '#fb7185';
+          radarCtx.strokeStyle = '#fde047';
+          radarCtx.lineWidth = 1.5;
+          radarCtx.beginPath();
+          radarCtx.moveTo(p.x, p.y - pulse);
+          radarCtx.lineTo(p.x + pulse, p.y);
+          radarCtx.lineTo(p.x, p.y + pulse);
+          radarCtx.lineTo(p.x - pulse, p.y);
+          radarCtx.closePath();
+          radarCtx.fill();
+          radarCtx.stroke();
+        }
+      }
       for (let i = 0; i < bots.length; i++) {
         const b = bots[i];
         if (b.dying) continue;
@@ -11081,14 +11354,15 @@
     }
 
     function updateSoloMagic(delta) {
-      if (gameMode === 'duel') return;
-
-      // Passive Aether Mana regeneration (0/sec), flash, Aether Surge & spell cooldown decay
+      // Passive Aether Mana regeneration (0/sec in Solo; gentle +8/sec trickle in 1v1 Duel), flash, Aether Surge & spell cooldown decay
       if (manaBarFlashTimer > 0) manaBarFlashTimer = Math.max(0, manaBarFlashTimer - delta);
       if (bloodFlashTimer > 0) bloodFlashTimer = Math.max(0, bloodFlashTimer - delta);
       if (aetherSurgeTimer > 0) aetherSurgeTimer = Math.max(0, aetherSurgeTimer - delta);
       if (isGameActive && !isGameOver && !isChoosingBoon) {
-        playerMana = Math.min(MAX_AETHER_MANA, playerMana + AETHER_REGEN_PER_SEC * delta);
+        const regenRate = gameMode === 'duel' ? 8.0 : AETHER_REGEN_PER_SEC;
+        if (regenRate > 0) {
+          playerMana = Math.min(MAX_AETHER_MANA, playerMana + regenRate * delta);
+        }
       }
       ['ignis', 'bastion', 'chain'].forEach(k => {
         if (spellCooldowns[k] > 0) spellCooldowns[k] = Math.max(0, spellCooldowns[k] - delta);
@@ -11183,7 +11457,7 @@
           orb.corona.scale.setScalar(1.0 + Math.sin(orb.age * 16) * 0.14);
         }
 
-        // Pull nearby bots slightly inward toward Ignis Orb before blast
+        // Pull nearby bots (or opponent in 1v1) slightly inward toward Ignis Orb before blast
         for (let bIdx = 0; bIdx < bots.length; bIdx++) {
           const b = bots[bIdx];
           if (b.dying) continue;
@@ -11197,7 +11471,7 @@
           }
         }
 
-        // Check wall hit, floor hit, bot impact, or expiry
+        // Check wall hit, floor hit, bot/opponent impact, or expiry
         const wallHit = castObstacleSegment(_projPrevPos, orb.mesh.position, 0.35);
         let hitEnemy = false;
         for (let bIdx = 0; bIdx < bots.length; bIdx++) {
@@ -11212,6 +11486,19 @@
           if (distToBot < (b.isBoss ? 2.2 : 1.45)) {
             hitEnemy = true;
             break;
+          }
+        }
+        if (!hitEnemy && gameMode === 'duel' && duelRoundActive) {
+          if (orb.owner !== 'opp' && remoteOpponent && remoteOpponent.mesh) {
+            const oppY = remoteOpponent.mesh.position.y + 1.25;
+            const dOpp = Math.hypot(
+              orb.mesh.position.x - remoteOpponent.mesh.position.x,
+              orb.mesh.position.y - oppY,
+              orb.mesh.position.z - remoteOpponent.mesh.position.z
+            );
+            if (dOpp < 1.55) hitEnemy = true;
+          } else if (orb.owner === 'opp') {
+            if (orb.mesh.position.distanceTo(camera.position) < 1.5) hitEnemy = true;
           }
         }
 
@@ -11261,8 +11548,8 @@
     }
 
     function triggerSolarNova() {
-      if (gameMode === 'duel') return;
-      if (!controls.isLocked || isGameOver || isChoosingBoon) return;
+      if (!controls || !controls.isLocked || isGameOver || isChoosingBoon) return;
+      if (gameMode === 'duel' && (!duelRoundActive || duelMatchOver)) return;
       if (novaCharge < 100) {
         audio.playEmptyClick();
         spawnFloatingCombatText(`SOLAR NOVA ${Math.floor(novaCharge)}%`, '#94a3b8');
@@ -11309,8 +11596,25 @@
         }
       }
 
-      // Blast & knockback nearby bots
+      // Blast & knockback nearby bots (or remote Duel opponent)
       let novaHits = 0;
+      if (gameMode === 'duel' && remoteOpponent && remoteOpponent.mesh && duelRoundActive) {
+        const oppCenter = remoteOpponent.mesh.position.clone().setY(remoteOpponent.mesh.position.y + 1.25);
+        const hitOpp = oppCenter.distanceTo(origin) <= blastRadius;
+        if (hitOpp) {
+          novaHits++;
+          remoteOpponent.hitFlashTimer = 0.25;
+          triggerHitmarker(true);
+          spawnFloatingCombatText('☀ SOLAR NOVA HIT!', '#fde047');
+        }
+        sendDuelPacket({
+          t: 'solar_nova',
+          x: origin.x, y: origin.y, z: origin.z,
+          radius: blastRadius,
+          hitOpp,
+          dmg: 38
+        });
+      }
       for (let i = bots.length - 1; i >= 0; i--) {
         const bot = bots[i];
         if (bot.dying) continue;
@@ -14057,7 +14361,7 @@
         weaponParts.barrelAssembly.position.z = barrelKickZ + chargeVib;
       }
       if (weaponParts.rails.length === 2) {
-        const activeFrame = (gameMode === 'duel' ? MAGIC_SPELLS : WEAPON_FRAMES)[activeWeaponId] || WEAPON_FRAMES.rifle;
+        const activeFrame = WEAPON_FRAMES[activeWeaponId] || WEAPON_FRAMES.rifle;
         const ventSpread = heatVentTimer > 0 ? (heatVentTimer / 0.45) * 0.022 : 0;
         weaponParts.rails[0].position.x = -(activeFrame.railSpread + ventSpread);
         weaponParts.rails[1].position.x = +(activeFrame.railSpread + ventSpread);
@@ -14191,7 +14495,7 @@
       if (weaponCoreGem) {
         weaponCoreGem.rotation.y += delta * (isReloading ? 11.0 : 2.0 + ringSpinBurst * 0.2);
         weaponCoreGem.rotation.x += delta * (isReloading ? 6.0 : 1.1);
-        const frame = (gameMode === 'duel' ? MAGIC_SPELLS : WEAPON_FRAMES)[activeWeaponId] || WEAPON_FRAMES.rifle;
+        const frame = WEAPON_FRAMES[activeWeaponId] || WEAPON_FRAMES.rifle;
         if (arcLanceChargeTimer > 0) {
           weaponCoreGem.material.emissive.setHex(0xffffff);
           weaponCoreGem.material.emissiveIntensity = 4.2;
@@ -14241,7 +14545,7 @@
 
       // 8. Off-Hand Rune Gauntlet & Floating Sigil Kinematics (Left Side)
       if (offhandGauntletGroup) {
-        const showGauntlet = gameMode !== 'duel' && roundPhase !== 'menu';
+        const showGauntlet = roundPhase !== 'menu';
         offhandGauntletGroup.visible = showGauntlet;
         if (showGauntlet) {
           const castFrac = offhandCastTimer > 0 ? Math.sin((1 - offhandCastTimer / 0.44) * Math.PI) : 0;
@@ -14493,9 +14797,12 @@
         updateDynamicArenaFeatures(simDelta);
         updateJumpPads(simDelta);
         updateWeaponPhysics(simDelta);
+        updateSoloMagic(simDelta);
         updateDuelMode(simDelta);
         updateProjectiles(simDelta);
+        updateNovaEffects(simDelta);
         updateParticles(simDelta);
+        renderTacticalRadar();
       } else if (roundPhase === 'starting') {
         roundCountdownTimer -= rawDelta;
         const countDisp = Math.max(1, Math.ceil(roundCountdownTimer));
