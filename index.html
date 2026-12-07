@@ -1921,6 +1921,45 @@
       margin-top: 8px;
       min-height: 18px;
     }
+
+    #runtime-error-banner {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 99999;
+      max-width: min(760px, 92vw);
+      background: rgba(127, 29, 29, 0.96);
+      border: 1px solid #f87171;
+      border-left: 5px solid #ef4444;
+      color: #fef2f2;
+      padding: 10px 14px;
+      border-radius: 8px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7);
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      pointer-events: auto;
+    }
+
+    #runtime-error-banner.hidden {
+      display: none !important;
+      pointer-events: none !important;
+    }
+
+    #runtime-error-close {
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(254, 202, 202, 0.45);
+      color: #ffffff;
+      border-radius: 4px;
+      padding: 2px 8px;
+      cursor: pointer;
+      font-weight: 900;
+      flex-shrink: 0;
+    }
   </style>
 
   <!-- Version-Locked ES Module Import Map (Three.js r150.1) -->
@@ -1936,6 +1975,12 @@
   <script defer src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body class="menu-active">
+
+  <!-- Dismissible Runtime Error Banner -->
+  <div id="runtime-error-banner" class="hidden" role="alert">
+    <span id="runtime-error-text"></span>
+    <button type="button" id="runtime-error-close" aria-label="Dismiss error">&times;</button>
+  </div>
 
   <!-- WebGL Canvas Container -->
   <div id="canvas-container"></div>
@@ -2484,6 +2529,365 @@
       </div>
     </div>
   </div>
+
+  <!-- Decoupled Menu Wiring & Global Error Reporter (Independent of Three.js / WebGL / Audio / PeerJS) -->
+  <script>
+    (function () {
+      const SETTINGS_KEY = 'tri_kingdom_settings_v1';
+      let controlsReturn = 'start';
+
+      function showRuntimeErrorBanner(message) {
+        try {
+          const banner = document.getElementById('runtime-error-banner');
+          const textEl = document.getElementById('runtime-error-text');
+          if (!banner || !textEl) return;
+          textEl.textContent = String(message || 'Unexpected runtime error');
+          banner.classList.remove('hidden');
+        } catch (err) {
+          console.error('[ErrorBanner]', err);
+        }
+      }
+      window.showRuntimeErrorBanner = showRuntimeErrorBanner;
+
+      window.addEventListener('error', (event) => {
+        const msg = event && event.message
+          ? `${event.message}${event.lineno ? ' (line ' + event.lineno + ')' : ''}`
+          : 'Uncaught script error';
+        showRuntimeErrorBanner(msg);
+      });
+
+      window.addEventListener('unhandledrejection', (event) => {
+        const reason = event && event.reason;
+        const msg = reason && reason.message ? reason.message : String(reason || 'Unhandled promise rejection');
+        showRuntimeErrorBanner(msg);
+      });
+
+      function safeReadSettings() {
+        try {
+          if (!window.localStorage) return {};
+          const raw = window.localStorage.getItem(SETTINGS_KEY);
+          return raw ? JSON.parse(raw) : {};
+        } catch (err) {
+          return {};
+        }
+      }
+
+      function safeWriteSettings(next) {
+        try {
+          if (!window.localStorage) return;
+          const merged = Object.assign(safeReadSettings(), next || {});
+          window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+        } catch (err) {}
+      }
+
+      function safeRequestLock() {
+        try {
+          const canvas = document.querySelector('#canvas-container canvas') || document.getElementById('canvas-container');
+          if (!canvas || typeof canvas.requestPointerLock !== 'function') return;
+          const res = canvas.requestPointerLock();
+          if (res && typeof res.catch === 'function') {
+            res.catch(() => {});
+          }
+        } catch (err) {}
+      }
+
+      function showHUDImmediately() {
+        try {
+          if (document.body) {
+            document.body.classList.remove('menu-active', 'modal-open');
+          }
+          ['hud', 'crosshair-container', 'floating-text-container'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.classList.remove('hidden');
+          });
+        } catch (err) {}
+      }
+
+      function bindIndependentMenuControls() {
+        if (window.__triIndependentMenuBound) return;
+        window.__triIndependentMenuBound = true;
+
+        const bind = (id, eventName, fn) => {
+          try {
+            const el = document.getElementById(id);
+            if (!el) {
+              console.warn('[MenuInit] Missing element #' + id);
+              return null;
+            }
+            el.addEventListener(eventName, (e) => {
+              try {
+                fn(e, el);
+              } catch (err) {
+                console.error('[Menu] Handler error for #' + id + ':', err);
+                showRuntimeErrorBanner('Menu error: ' + (err && err.message ? err.message : err));
+              }
+            });
+            return el;
+          } catch (err) {
+            console.error('[MenuInit] Failed to bind #' + id + ':', err);
+            return null;
+          }
+        };
+
+        bind('runtime-error-close', 'click', () => {
+          const banner = document.getElementById('runtime-error-banner');
+          if (banner) banner.classList.add('hidden');
+        });
+
+        // Apply saved settings immediately to UI controls before 3D init completes
+        const saved = safeReadSettings();
+        let uiSens = typeof saved.mouseSensitivity === 'number' ? Math.max(0.4, Math.min(2.2, saved.mouseSensitivity)) : 1.0;
+        let uiAudioOn = typeof saved.audioEnabled === 'boolean' ? saved.audioEnabled : true;
+        let uiGfxHigh = saved.graphicsQuality !== 'low';
+
+        const sensSlider = document.getElementById('setting-sens-slider');
+        const sensVal = document.getElementById('setting-sens-val');
+        const settingAudioBtn = document.getElementById('setting-audio-btn');
+        const hudAudioBtn = document.getElementById('audio-btn');
+        const gfxBtn = document.getElementById('setting-gfx-btn');
+
+        if (sensSlider) sensSlider.value = uiSens.toFixed(1);
+        if (sensVal) sensVal.textContent = `${uiSens.toFixed(1)}x`;
+        if (settingAudioBtn) settingAudioBtn.textContent = uiAudioOn ? 'AUDIO: ON' : 'AUDIO: OFF';
+        if (hudAudioBtn) hudAudioBtn.textContent = uiAudioOn ? '♬ AUDIO: ON [B]' : '♬ AUDIO: OFF [B]';
+        if (gfxBtn) gfxBtn.textContent = uiGfxHigh ? 'QUALITY: HIGH' : 'QUALITY: LOW';
+
+        window.__triSelectedKingdom = window.__triSelectedKingdom || 'ursine';
+
+        // Primary Start Menu Actions
+        bind('start-btn', 'click', () => {
+          ['start-screen', 'pause-screen', 'controls-modal', 'gameover-screen', 'duel-lobby-modal'].forEach(id => {
+            const modal = document.getElementById(id);
+            if (modal) modal.classList.add('hidden');
+          });
+          showHUDImmediately();
+
+          const bridge = window.__triGameBridge;
+          if (bridge && typeof bridge.startGameplay === 'function') {
+            window.__triPendingAutoStart = false;
+            bridge.startGameplay();
+          } else {
+            window.__triPendingAutoStart = true;
+            const rb = document.getElementById('round-banner');
+            const rt = document.getElementById('round-banner-title');
+            const rs = document.getElementById('round-banner-sub');
+            if (rt) rt.textContent = 'PREPARING ARENA...';
+            if (rs) rs.textContent = 'Loading 3D engine & shaders';
+            if (rb) rb.classList.remove('hidden');
+            safeRequestLock();
+          }
+        });
+
+        bind('open-duel-lobby-btn', 'click', () => {
+          const startEl = document.getElementById('start-screen');
+          const duelEl = document.getElementById('duel-lobby-modal');
+          const statusEl = document.getElementById('duel-status-text');
+          const codeWrap = document.getElementById('duel-host-code-wrap');
+          if (startEl) startEl.classList.add('hidden');
+          if (statusEl) statusEl.textContent = '';
+          if (codeWrap) codeWrap.classList.add('hidden');
+          if (duelEl) duelEl.classList.remove('hidden');
+        });
+
+        bind('open-controls-btn', 'click', () => {
+          if (window.__triGameBridge && window.__triGameBridge.openControlsModal) {
+            window.__triGameBridge.openControlsModal('start');
+            return;
+          }
+          controlsReturn = 'start';
+          if (document.body) document.body.classList.add('modal-open');
+          const startEl = document.getElementById('start-screen');
+          const ctrlEl = document.getElementById('controls-modal');
+          if (startEl) startEl.classList.add('hidden');
+          if (ctrlEl) ctrlEl.classList.remove('hidden');
+        });
+
+        bind('close-controls-btn', 'click', () => {
+          if (window.__triGameBridge && window.__triGameBridge.closeControlsModal) {
+            window.__triGameBridge.closeControlsModal();
+            return;
+          }
+          const ctrlEl = document.getElementById('controls-modal');
+          const startEl = document.getElementById('start-screen');
+          const pauseEl = document.getElementById('pause-screen');
+          if (ctrlEl) ctrlEl.classList.add('hidden');
+          if (controlsReturn === 'pause' && pauseEl) {
+            pauseEl.classList.remove('hidden');
+          } else {
+            if (document.body) document.body.classList.remove('modal-open');
+            if (startEl) startEl.classList.remove('hidden');
+          }
+        });
+
+        // Kingdom Selection Cards
+        try {
+          const cards = document.querySelectorAll('.kingdom-item');
+          if (!cards || cards.length === 0) {
+            console.warn('[MenuInit] Missing .kingdom-item cards');
+          } else {
+            cards.forEach(card => {
+              card.addEventListener('click', () => {
+                const kid = (card.dataset && card.dataset.kingdom) || 'ursine';
+                window.__triSelectedKingdom = kid;
+                cards.forEach(c => c.classList.toggle('selected', c.dataset && c.dataset.kingdom === kid));
+                if (window.__triGameBridge && window.__triGameBridge.selectKingdomCard) {
+                  window.__triGameBridge.selectKingdomCard(kid, true);
+                }
+              });
+            });
+          }
+        } catch (err) {
+          console.error('[MenuInit] Kingdom card bind error:', err);
+        }
+
+        // Settings Controls (Sensitivity, Audio, Graphics Quality)
+        const handleSensChange = (_e, el) => {
+          uiSens = parseFloat(el.value) || 1.0;
+          if (sensVal) sensVal.textContent = `${uiSens.toFixed(1)}x`;
+          safeWriteSettings({ mouseSensitivity: uiSens });
+          if (window.__triGameBridge && window.__triGameBridge.setSensitivity) {
+            window.__triGameBridge.setSensitivity(uiSens);
+          }
+        };
+        bind('setting-sens-slider', 'input', handleSensChange);
+        bind('setting-sens-slider', 'change', handleSensChange);
+
+        const handleAudioToggle = () => {
+          if (window.__triGameBridge && window.__triGameBridge.toggleAudio) {
+            uiAudioOn = window.__triGameBridge.toggleAudio();
+          } else {
+            uiAudioOn = !uiAudioOn;
+            safeWriteSettings({ audioEnabled: uiAudioOn });
+            if (settingAudioBtn) settingAudioBtn.textContent = uiAudioOn ? 'AUDIO: ON' : 'AUDIO: OFF';
+            if (hudAudioBtn) hudAudioBtn.textContent = uiAudioOn ? '♬ AUDIO: ON [B]' : '♬ AUDIO: OFF [B]';
+          }
+        };
+        bind('setting-audio-btn', 'click', handleAudioToggle);
+        bind('audio-btn', 'click', handleAudioToggle);
+
+        bind('setting-gfx-btn', 'click', () => {
+          if (window.__triGameBridge && window.__triGameBridge.toggleQuality) {
+            uiGfxHigh = window.__triGameBridge.toggleQuality();
+          } else {
+            uiGfxHigh = !uiGfxHigh;
+            safeWriteSettings({ graphicsQuality: uiGfxHigh ? 'high' : 'low' });
+            if (gfxBtn) gfxBtn.textContent = uiGfxHigh ? 'QUALITY: HIGH' : 'QUALITY: LOW';
+          }
+        });
+
+        // Duel Lobby & Result Buttons
+        bind('duel-create-btn', 'click', () => {
+          if (window.__triGameBridge && window.__triGameBridge.hostDuelRoom) {
+            window.__triGameBridge.hostDuelRoom();
+          } else {
+            const st = document.getElementById('duel-status-text');
+            if (st) st.textContent = '3D arena / PeerJS still initializing or unavailable.';
+          }
+        });
+        bind('duel-join-btn', 'click', () => {
+          if (window.__triGameBridge && window.__triGameBridge.joinDuelRoom) {
+            window.__triGameBridge.joinDuelRoom();
+          } else {
+            const st = document.getElementById('duel-status-text');
+            if (st) st.textContent = '3D arena / PeerJS still initializing or unavailable.';
+          }
+        });
+        bind('duel-join-input', 'keydown', (e) => {
+          if ((e.key === 'Enter' || e.code === 'Enter') && window.__triGameBridge && window.__triGameBridge.joinDuelRoom) {
+            window.__triGameBridge.joinDuelRoom();
+          }
+        });
+        bind('duel-copy-code-btn', 'click', (_e, btn) => {
+          const codeEl = document.getElementById('duel-room-code-text');
+          const code = codeEl ? codeEl.textContent.trim() : '';
+          if (!code || code === '-----') return;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(code).catch(() => {});
+          }
+          btn.textContent = 'COPIED!';
+          setTimeout(() => { btn.textContent = 'COPY CODE'; }, 1500);
+        });
+        bind('duel-back-btn', 'click', () => {
+          if (window.__triGameBridge && window.__triGameBridge.cleanupDuelNetwork) {
+            window.__triGameBridge.cleanupDuelNetwork();
+          }
+          const duelEl = document.getElementById('duel-lobby-modal');
+          const startEl = document.getElementById('start-screen');
+          if (duelEl) duelEl.classList.add('hidden');
+          if (startEl) startEl.classList.remove('hidden');
+        });
+        bind('duel-rematch-btn', 'click', () => {
+          if (window.__triGameBridge && window.__triGameBridge.requestDuelRematch) {
+            window.__triGameBridge.requestDuelRematch();
+          }
+        });
+        bind('duel-exit-menu-btn', 'click', () => {
+          if (window.__triGameBridge && window.__triGameBridge.exitDuelToMenu) {
+            window.__triGameBridge.exitDuelToMenu();
+          }
+        });
+
+        // Pause, Game Over & In-HUD Buttons
+        bind('pause-resume-btn', 'click', () => window.__triGameBridge?.resumeFromPause?.());
+        bind('pause-restart-btn', 'click', () => window.__triGameBridge?.restartFromPause?.());
+        bind('pause-controls-btn', 'click', () => {
+          if (window.__triGameBridge && window.__triGameBridge.openControlsModal) {
+            window.__triGameBridge.openControlsModal('pause');
+          } else {
+            controlsReturn = 'pause';
+            document.getElementById('pause-screen')?.classList.add('hidden');
+            document.getElementById('controls-modal')?.classList.remove('hidden');
+          }
+        });
+        bind('pause-reset-ai-btn', 'click', () => window.__triGameBridge?.resetAIAndNemesis?.(true));
+        bind('restart-btn', 'click', () => window.__triGameBridge?.restartSoloRun?.());
+        bind('gameover-menu-btn', 'click', () => window.__triGameBridge?.returnFromGameOver?.());
+        bind('menu-btn', 'click', () => window.__triGameBridge?.handleMenuButton?.());
+        bind('reset-ai-memory-btn', 'click', (e) => {
+          e.stopPropagation();
+          window.__triGameBridge?.resetAIAndNemesis?.(false);
+        });
+
+        // Modal Escape / M Shortcuts
+        window.addEventListener('keydown', (e) => {
+          if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+          const ctrlEl = document.getElementById('controls-modal');
+          const duelEl = document.getElementById('duel-lobby-modal');
+          const startEl = document.getElementById('start-screen');
+          const pauseEl = document.getElementById('pause-screen');
+          const overEl = document.getElementById('gameover-screen');
+
+          if (e.code === 'Escape') {
+            if (ctrlEl && !ctrlEl.classList.contains('hidden')) {
+              document.getElementById('close-controls-btn')?.click();
+            } else if (duelEl && !duelEl.classList.contains('hidden')) {
+              document.getElementById('duel-back-btn')?.click();
+            }
+          } else if (e.code === 'KeyM') {
+            if (window.__triGameBridge && window.__triGameBridge.isPointerLocked?.()) {
+              window.__triGameBridge.unlockPointer?.();
+            } else if (ctrlEl && !ctrlEl.classList.contains('hidden')) {
+              document.getElementById('close-controls-btn')?.click();
+            } else if (duelEl && !duelEl.classList.contains('hidden')) {
+              document.getElementById('duel-back-btn')?.click();
+            } else if (pauseEl && !pauseEl.classList.contains('hidden')) {
+              document.getElementById('pause-resume-btn')?.click();
+            } else if (startEl && !startEl.classList.contains('hidden')) {
+              document.getElementById('start-btn')?.click();
+            } else if (overEl && !overEl.classList.contains('hidden')) {
+              document.getElementById('gameover-menu-btn')?.click();
+            }
+          }
+        });
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bindIndependentMenuControls);
+      } else {
+        bindIndependentMenuControls();
+      }
+    })();
+  </script>
 
   <script type="module">
     import * as THREE from 'three';
@@ -4332,13 +4736,17 @@
     let gameplayListenersBound = false;
     let selectedKingdomId = 'ursine';
 
-    function selectKingdomCard(kingdomId) {
+    function selectKingdomCard(kingdomId, playChime = false) {
       selectedKingdomId = kingdomId || 'ursine';
+      if (typeof window !== 'undefined') window.__triSelectedKingdom = selectedKingdomId;
       try {
         const cards = document.querySelectorAll('.kingdom-item');
         cards.forEach(c => {
           c.classList.toggle('selected', c.dataset && c.dataset.kingdom === selectedKingdomId);
         });
+        if (playChime) {
+          try { audio.init(); audio.playWeaponSwap(); } catch (err) {}
+        }
       } catch (err) {}
     }
 
@@ -4362,6 +4770,7 @@
     function bindMenuListeners() {
       if (menuListenersBound) return;
       menuListenersBound = true;
+      if (typeof window !== 'undefined' && window.__triIndependentMenuBound) return;
 
       const bindSafe = (id, eventName, handler) => {
         try {
@@ -4685,6 +5094,16 @@
       }
 
       requestAnimationFrame(animate);
+
+      if (typeof window !== 'undefined') {
+        if (window.__triSelectedKingdom) {
+          selectKingdomCard(window.__triSelectedKingdom, false);
+        }
+        if (window.__triPendingAutoStart) {
+          window.__triPendingAutoStart = false;
+          startGameplay();
+        }
+      }
     }
 
     /* =====================================================================
@@ -13040,6 +13459,299 @@
       if (roundBannerEl) roundBannerEl.classList.add('hidden');
       if (pauseScreenEl) pauseScreenEl.classList.add('hidden');
       if (controlsModalEl) controlsModalEl.classList.add('hidden');
+      if (boonOverlayEl) boonOverlayEl.classList.add('hidden');
+      gameOverScreenEl.classList.add('hidden');
+      startScreenEl.classList.remove('hidden');
+      updateStartNemesisBadge();
+    }
+
+    /* =====================================================================
+       PARTICLE FX
+       ===================================================================== */
+    function createBotShatterParticles(origin, type) {
+      const mat = getShatterMat(type);
+
+      for (let i = 0; i < 35; i++) {
+        const pMesh = new THREE.Mesh(sharedFX.shatterGeo, mat);
+        pMesh.userData.sharedGeo = true;
+        pMesh.userData.sharedMat = true;
+        pMesh.position.copy(origin);
+
+        const velocity = new THREE.Vector3(
+          (Math.random() - 0.5) * 16,
+          Math.random() * 12 + 2,
+          (Math.random() - 0.5) * 16
+        );
+
+        scene.add(pMesh);
+        particles.push({ mesh: pMesh, vel: velocity, life: 1.0, decay: Math.random() * 1.5 + 1.2 });
+      }
+    }
+
+    function createSparks(origin, normal, colorHex, count = 10) {
+      const mat = getSparkMat(colorHex);
+      for (let i = 0; i < count; i++) {
+        const pMesh = new THREE.Mesh(sharedFX.sparkGeo, mat);
+        pMesh.userData.sharedGeo = true;
+        pMesh.userData.sharedMat = true;
+        pMesh.position.copy(origin);
+
+        const velocity = normal.clone().multiplyScalar(4.2);
+        velocity.x += (Math.random() - 0.5) * 7.2;
+        velocity.y += Math.random() * 4.5 + 1.2;
+        velocity.z += (Math.random() - 0.5) * 7.2;
+
+        scene.add(pMesh);
+        particles.push({ mesh: pMesh, vel: velocity, life: 0.72, decay: 1.95, bounces: true });
+      }
+    }
+
+    function spawnScorchDecal(origin, normal, colorHex, scale = 1.0) {
+      if (scorchDecalPool.length === 0) return;
+      const entry = scorchDecalPool[scorchPoolIndex];
+      scorchPoolIndex = (scorchPoolIndex + 1) % scorchDecalPool.length;
+
+      if (normal && normal.lengthSq() > 0.001) {
+        _impactNormal.copy(normal).normalize();
+      } else {
+        _impactNormal.copy(_upVec);
+      }
+
+      entry.mesh.position.copy(origin).addScaledVector(_impactNormal, 0.032);
+      entry.mesh.quaternion.setFromUnitVectors(_zAxisVec, _impactNormal);
+      entry.mesh.rotateZ(Math.random() * Math.PI * 2);
+
+      entry.baseScale = (0.78 + Math.random() * 0.44) * scale;
+      entry.mesh.scale.setScalar(entry.baseScale);
+      entry.emberColor.setHex(colorHex || 0xf97316).lerp(entry.charcoalColor, 0.12);
+      entry.mesh.material.color.copy(entry.emberColor);
+      entry.mesh.material.opacity = 0.84;
+      entry.age = 0;
+      entry.lifetime = 3.8;
+      entry.mesh.visible = true;
+    }
+
+    function spawnDustPuff(origin, count = 4, spread = 2.0) {
+      if (particles.length > 260) return;
+      for (let i = 0; i < count; i++) {
+        const dMesh = new THREE.Mesh(sharedFX.dustGeo, sharedFX.dustMat);
+        dMesh.userData.sharedGeo = true;
+        dMesh.userData.sharedMat = true;
+        dMesh.position.set(
+          origin.x + (Math.random() - 0.5) * 0.65,
+          Math.max(0.08, origin.y + Math.random() * 0.25),
+          origin.z + (Math.random() - 0.5) * 0.65
+        );
+        const velocity = new THREE.Vector3(
+          (Math.random() - 0.5) * spread,
+          0.6 + Math.random() * 1.1,
+          (Math.random() - 0.5) * spread
+        );
+        scene.add(dMesh);
+        particles.push({ mesh: dMesh, vel: velocity, life: 0.55, decay: 1.15, isDust: true });
+      }
+    }
+
+    function createImpactRing(origin, normal, colorHex, maxScale = 0.85) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false
+      });
+      const ring = new THREE.Mesh(sharedFX.impactRingGeo, mat);
+      ring.userData.sharedGeo = true;
+      if (normal && normal.lengthSq() > 0.001) {
+        _impactNormal.copy(normal).normalize();
+      } else {
+        _impactNormal.copy(_upVec);
+      }
+      ring.position.copy(origin).addScaledVector(_impactNormal, 0.04);
+      ring.quaternion.setFromUnitVectors(_zAxisVec, _impactNormal);
+      scene.add(ring);
+
+      impactRings.push({
+        mesh: ring,
+        life: 1.0,
+        decay: 3.4,
+        maxScale: maxScale
+      });
+    }
+
+    function updateParticles(delta) {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        if (p.isDust) {
+          p.vel.multiplyScalar(Math.exp(-2.8 * delta));
+          p.mesh.position.addScaledVector(p.vel, delta);
+          p.life -= p.decay * delta;
+          if (p.life <= 0) {
+            scene.remove(p.mesh);
+            disposeObject3D(p.mesh);
+            particles.splice(i, 1);
+          } else {
+            const grow = 0.8 + (0.55 - p.life) * 2.4;
+            p.mesh.scale.setScalar(Math.max(0.15, grow * Math.min(1, p.life * 2.1)));
+          }
+          continue;
+        }
+
+        p.vel.y -= 25 * delta;
+        p.mesh.position.addScaledVector(p.vel, delta);
+        if (p.bounces && p.mesh.position.y <= 0.06 && p.vel.y < 0) {
+          p.mesh.position.y = 0.06;
+          p.vel.y = -p.vel.y * 0.42;
+          p.vel.x *= 0.72;
+          p.vel.z *= 0.72;
+        }
+        p.life -= p.decay * delta;
+
+        if (p.life <= 0) {
+          scene.remove(p.mesh);
+          disposeObject3D(p.mesh);
+          particles.splice(i, 1);
+        } else {
+          p.mesh.scale.setScalar(Math.max(0.01, p.life));
+        }
+      }
+
+      // Cool pooled scorch/ember decals from glowing hot to dark charcoal, then fade cleanly
+      for (let i = 0; i < scorchDecalPool.length; i++) {
+        const d = scorchDecalPool[i];
+        if (!d.mesh.visible) continue;
+        d.age += delta;
+        const frac = d.age / d.lifetime;
+        if (frac >= 1.0) {
+          d.mesh.visible = false;
+        } else {
+          const coolT = Math.min(1.0, frac * 2.6);
+          d.mesh.material.color.copy(d.emberColor).lerp(d.charcoalColor, coolT);
+          d.mesh.material.opacity = frac < 0.65 ? 0.78 - frac * 0.25 : Math.max(0, (1.0 - frac) * 1.75);
+        }
+      }
+
+      // Subtle drifting arena air dust/pollen motes
+      if (airDustPoints && airDustBasePos) {
+        const posAttr = airDustPoints.geometry.getAttribute('position');
+        const arr = posAttr.array;
+        const count = arr.length / 3;
+        for (let i = 0; i < count; i++) {
+          const idx = i * 3;
+          arr[idx] = airDustBasePos[idx] + Math.sin(animTime * 0.35 + i * 0.9) * 0.65;
+          arr[idx + 1] = airDustBasePos[idx + 1] + Math.cos(animTime * 0.45 + i * 1.3) * 0.42;
+          arr[idx + 2] = airDustBasePos[idx + 2] + Math.sin(animTime * 0.30 + i * 1.7) * 0.65;
+        }
+        posAttr.needsUpdate = true;
+      }
+
+      // Update animated impact rings
+      for (let i = impactRings.length - 1; i >= 0; i--) {
+        const r = impactRings[i];
+        r.life -= r.decay * delta;
+        if (r.life <= 0) {
+          scene.remove(r.mesh);
+          disposeObject3D(r.mesh);
+          impactRings.splice(i, 1);
+        } else {
+          const t = 1 - r.life;
+          const s = 1 + t * r.maxScale * 4.2;
+          r.mesh.scale.setScalar(s);
+          r.mesh.material.opacity = Math.max(0, r.life * 0.9);
+        }
+      }
+
+      // Update laser beam tracers
+      for (let i = laserTracers.length - 1; i >= 0; i--) {
+        const t = laserTracers[i];
+        t.life -= delta * 12;
+        if (t.life <= 0) {
+          scene.remove(t.mesh);
+          disposeObject3D(t.mesh);
+          laserTracers.splice(i, 1);
+        } else {
+          t.mesh.scale.set(t.life, t.len || 1, t.life);
+        }
+      }
+    }
+
+    /* =====================================================================
+       PLAYER MOVEMENT WITH SINE-WAVE HEAD-BOB & RECOIL UPDATE
+       ===================================================================== */
+    function triggerPlayerDash() {
+      if (!controls || !controls.isLocked || isGameOver || isChoosingBoon) return;
+      if (dashCooldown > 0) return;
+
+      const maxCd = Math.max(0.9, BASE_DASH_COOLDOWN * Math.pow(0.65, playerBoons.dashCooldown));
+      dashCooldown = maxCd;
+      dashTimer = DASH_DURATION;
+      recentDashTimer = 1.35;
+
+      camera.getWorldDirection(_camForward);
+      _camForward.y = 0;
+      if (_camForward.lengthSq() > 0.0001) _camForward.normalize();
+      _camRight.crossVectors(_camForward, _upVec).normalize();
+
+      dashDir.set(0, 0, 0);
+      if (moveState.forward) dashDir.add(_camForward);
+      if (moveState.backward) dashDir.sub(_camForward);
+      if (moveState.right) dashDir.add(_camRight);
+      if (moveState.left) dashDir.sub(_camRight);
+      if (dashDir.lengthSq() < 0.001) dashDir.copy(_camForward);
+      dashDir.normalize();
+
+      cameraKickFov = Math.max(cameraKickFov, 5.2);
+      const dashOrigin = camera.position.clone().setY(Math.max(0.2, camera.position.y - 1.25));
+      createImpactRing(dashOrigin, _upVec, 0x38bdf8, 1.15);
+      createSparks(dashOrigin, _upVec, 0x7dd3fc, 10);
+
+      audio.playDash();
+      recordPlayerMovementSample(false, 'dash');
+      updateComboAndAbilityHUD();
+    }
+
+    function updatePlayerMovement(delta) {
+      const inputActive = Boolean(controls && controls.isLocked && isGameActive);
+
+      // Update Dash, Parry (tight 0.28s window -> 0.34s recovery), Overdrive & Combo Timers
+      if (dashCooldown > 0) dashCooldown = Math.max(0, dashCooldown - delta);
+      if (recentDashTimer > 0) recentDashTimer = Math.max(0, recentDashTimer - delta);
+      parryCooldown = 0;
+      if (parryActiveTimer > 0) {
+        parryActiveTimer = Math.max(0, parryActiveTimer - delta);
+        if (parryShieldMesh) {
+          parryShieldMesh.rotation.z += delta * 9.0;
+          parryShieldMesh.position.z = THREE.MathUtils.lerp(parryShieldMesh.position.z, -0.84, 1 - Math.exp(-22 * delta));
+          parryShieldMesh.scale.setScalar(1.0 + Math.sin(animTime * 30) * 0.09);
+          parryShieldMesh.material.opacity = 0.78;
+        }
+        if (parryActiveTimer <= 0) {
+          parryRecoveryTimer = PARRY_RECOVERY;
+        }
+      } else if (parryRecoveryTimer > 0) {
+        parryRecoveryTimer = Math.max(0, parryRecoveryTimer - delta);
+        if (parryShieldMesh) {
+          parryShieldMesh.position.z = THREE.MathUtils.lerp(parryShieldMesh.position.z, -0.45, 1 - Math.exp(-14 * delta));
+          parryShieldMesh.scale.setScalar(0.55);
+          parryShieldMesh.material.opacity = 0.18 * (parryRecoveryTimer / PARRY_RECOVERY);
+          if (parryRecoveryTimer <= 0) parryShieldMesh.visible = false;
+        }
+      } else if (parryShieldMesh && parryShieldMesh.visible) {
+        parryShieldMesh.visible = false;
+      }
+      if (weaponSwapAnimTimer > 0) weaponSwapAnimTimer = Math.max(0, weaponSwapAnimTimer - delta);
+      if (weaponOverdriveTimer > 0) weaponOverdriveTimer = Math.max(0, weaponOverdriveTimer - delta);
+      if (comboTimer > 0) {
+        comboTimer = Math.max(0, comboTimer - delta);
+        if (comboTimer <= 0) comboCount = 1;
+      }
+      updateComboAndAbilityHUD();
+
+      // Handle Speed Boost / Dash / Overdrive Vignette Effect
+      const hasAura = speedBoostTimer > 0 || dashTimer > 0 || weaponOverdriveTimer > 0;
+      if (speedBoostTimer > 0) speedBoostTimer = Math.max(0, speedBoostTimer - delta);
+      if (hasAura) {
+        if (speedVignetteEl) {
           const boostVal = dashTimer > 0 ? 0.65 : (weaponOverdriveTimer > 0 ? 0.55 : Math.min(1.0, speedBoostTimer * 0.35));
           const opStr = boostVal.toFixed(3);
           if (opStr !== lastSpeedVignetteOpacity) {
