@@ -3803,16 +3803,27 @@
     let duelMatchOver = false;
     let duelRematchSent = false;
     let duelOppRematch = false;
-    const PEER_RTC_CONFIG = {
-      debug: 1,
-      config: {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' }
-        ]
+    function buildDuelPeerOptions() {
+      const defaults = window.peerjs && window.peerjs.util && window.peerjs.util.defaultConfig &&
+        Array.isArray(window.peerjs.util.defaultConfig.iceServers)
+        ? window.peerjs.util.defaultConfig.iceServers
+        : null;
+      if (defaults && defaults.length > 0) {
+        return {
+          debug: 1,
+          config: {
+            iceServers: [
+              ...defaults,
+              { urls: 'stun:stun1.l.google.com:19302' },
+              { urls: 'stun:stun2.l.google.com:19302' }
+            ]
+          }
+        };
       }
-    };
+      // Preserve PeerJS's built-in STUN + TURN servers when defaultConfig is not exposed
+      return { debug: 1 };
+    }
+    let duelConnectTimeout = null;
     let duelStateSendAccum = 0;
     let duelHeartbeatAccum = 0;
     let duelLastSentStateKey = '';
@@ -7807,9 +7818,14 @@
 
     function cleanupDuelNetwork() {
       duelConnected = false;
-      if (duelConn) {
-        try { duelConn.close(); } catch (err) {}
-        duelConn = null;
+      if (duelConnectTimeout) {
+        clearTimeout(duelConnectTimeout);
+        duelConnectTimeout = null;
+      }
+      const prevConn = duelConn;
+      duelConn = null;
+      if (prevConn) {
+        try { prevConn.close(); } catch (err) {}
       }
       if (duelPeer) {
         try { duelPeer.destroy(); } catch (err) {}
@@ -8256,15 +8272,35 @@
       }
     }
 
-    function setupDuelConnection(conn) {
-      duelConn = conn;
-      conn.on('open', () => {
+    function setupDuelConnection(conn, onFallbackNeeded) {
+      if (!conn) return;
+      if (duelConn && duelConn !== conn && !duelConnected) {
+        const staleConn = duelConn;
+        duelConn = conn;
+        try { staleConn.close(); } catch (err) {}
+      } else {
+        duelConn = conn;
+      }
+
+      const handleOpen = () => {
+        if (conn !== duelConn) return;
+        if (duelConnectTimeout) {
+          clearTimeout(duelConnectTimeout);
+          duelConnectTimeout = null;
+        }
+        if (duelConnected && gameMode === 'duel') return;
         duelConnected = true;
         if (duelStatusTextEl) duelStatusTextEl.textContent = 'Connected! Launching Arena...';
         startDuelMatch();
+      };
+
+      conn.on('open', handleOpen);
+      conn.on('data', (payload) => {
+        if (conn !== duelConn) return;
+        handleDuelPacket(payload);
       });
-      conn.on('data', handleDuelPacket);
       conn.on('close', () => {
+        if (conn !== duelConn) return;
         duelConnected = false;
         if (gameMode === 'duel') {
           spawnFloatingCombatText('OPPONENT DISCONNECTED', '#ef4444');
@@ -8273,9 +8309,36 @@
           }, 1600);
         }
       });
-      conn.on('error', () => {
-        if (duelStatusTextEl) duelStatusTextEl.textContent = 'Connection error. Please retry.';
+      conn.on('error', (err) => {
+        if (conn !== duelConn) return;
+        if (typeof onFallbackNeeded === 'function' && !duelConnected) {
+          onFallbackNeeded();
+          return;
+        }
+        if (duelStatusTextEl) {
+          duelStatusTextEl.textContent = `Connection error (${(err && (err.type || err.message)) || 'retry'}).`;
+        }
       });
+
+      const attachIceWatcher = () => {
+        const pc = conn.peerConnection;
+        if (!pc || conn !== duelConn) return;
+        pc.addEventListener('iceconnectionstatechange', () => {
+          if (conn !== duelConn || duelConnected) return;
+          const st = pc.iceConnectionState;
+          if (st === 'failed') {
+            if (typeof onFallbackNeeded === 'function') {
+              onFallbackNeeded();
+            } else if (duelStatusTextEl) {
+              duelStatusTextEl.textContent = 'P2P ICE failed — check firewall or retry.';
+            }
+          }
+        });
+      };
+      if (conn.peerConnection) attachIceWatcher();
+      else setTimeout(attachIceWatcher, 250);
+
+      if (conn.open) handleOpen();
     }
 
     function hostDuelRoom() {
@@ -8289,13 +8352,14 @@
       if (duelStatusTextEl) duelStatusTextEl.textContent = 'Allocating room code...';
       if (duelHostCodeWrapEl) duelHostCodeWrapEl.classList.add('hidden');
 
-      duelPeer = new window.Peer(`tri-duel-${duelRoomCode}`, PEER_RTC_CONFIG);
+      duelPeer = new window.Peer(`tri-duel-${duelRoomCode}`, buildDuelPeerOptions());
       duelPeer.on('open', () => {
         if (duelRoomCodeTextEl) duelRoomCodeTextEl.textContent = duelRoomCode;
         if (duelHostCodeWrapEl) duelHostCodeWrapEl.classList.remove('hidden');
         if (duelStatusTextEl) duelStatusTextEl.textContent = 'Waiting for opponent...';
       });
       duelPeer.on('connection', (conn) => {
+        if (duelStatusTextEl) duelStatusTextEl.textContent = 'Opponent connecting...';
         setupDuelConnection(conn);
       });
       duelPeer.on('error', (err) => {
@@ -8308,7 +8372,8 @@
         if (duelStatusTextEl) duelStatusTextEl.textContent = 'PeerJS failed to load. Check internet connection.';
         return;
       }
-      const rawCode = duelJoinInputEl ? duelJoinInputEl.value.trim().toUpperCase() : '';
+      const rawInput = duelJoinInputEl ? duelJoinInputEl.value.trim().toUpperCase() : '';
+      const rawCode = rawInput.replace(/^TRI-DUEL-/i, '').replace(/[^A-Z0-9]/g, '');
       if (rawCode.length < 4) {
         if (duelStatusTextEl) duelStatusTextEl.textContent = 'Enter a valid 5-character room code.';
         return;
@@ -8318,13 +8383,50 @@
       duelRoomCode = rawCode;
       if (duelStatusTextEl) duelStatusTextEl.textContent = `Connecting to room ${rawCode}...`;
 
-      duelPeer = new window.Peer(undefined, PEER_RTC_CONFIG);
+      duelPeer = new window.Peer(undefined, buildDuelPeerOptions());
+      let fallbackTriggered = false;
+
+      const attemptConnect = (reliableFlag) => {
+        if (!duelPeer || duelPeer.destroyed || duelConnected) return;
+        const triggerFallback = !reliableFlag ? () => {
+          if (fallbackTriggered || duelConnected || !duelPeer || duelPeer.destroyed) return;
+          fallbackTriggered = true;
+          if (duelConnectTimeout) {
+            clearTimeout(duelConnectTimeout);
+            duelConnectTimeout = null;
+          }
+          if (duelStatusTextEl) duelStatusTextEl.textContent = `Retrying room ${rawCode} via reliable relay...`;
+          attemptConnect(true);
+        } : null;
+
+        const conn = duelPeer.connect(`tri-duel-${rawCode}`, { reliable: reliableFlag });
+        setupDuelConnection(conn, triggerFallback);
+
+        if (duelConnectTimeout) clearTimeout(duelConnectTimeout);
+        duelConnectTimeout = setTimeout(() => {
+          if (duelConnected || !duelPeer || duelPeer.destroyed) return;
+          if (!reliableFlag) {
+            if (triggerFallback) triggerFallback();
+          } else if (duelStatusTextEl) {
+            duelStatusTextEl.textContent = 'Connection timed out. Verify room code or network NAT.';
+          }
+        }, reliableFlag ? 10000 : 5000);
+      };
+
       duelPeer.on('open', () => {
-        const conn = duelPeer.connect(`tri-duel-${rawCode}`, { reliable: false });
-        setupDuelConnection(conn);
+        attemptConnect(false);
       });
       duelPeer.on('error', (err) => {
-        if (duelStatusTextEl) duelStatusTextEl.textContent = `Unable to connect (${err.type || 'check code'}).`;
+        if (duelConnectTimeout) {
+          clearTimeout(duelConnectTimeout);
+          duelConnectTimeout = null;
+        }
+        const errType = err && err.type ? err.type : '';
+        if (duelStatusTextEl) {
+          duelStatusTextEl.textContent = errType === 'peer-unavailable'
+            ? `Room ${rawCode} not found. Check host code.`
+            : `Unable to connect (${errType || (err && err.message) || 'check code'}).`;
+        }
       });
     }
 
@@ -14955,7 +15057,89 @@
       }
     }
 
+    function installGameBridge() {
+      if (typeof window === 'undefined') return;
+      window.__triGameBridge = {
+        startGameplay: () => startGameplay(),
+        openControlsModal: (fromTarget) => openControlsModal(fromTarget),
+        closeControlsModal: () => closeControlsModal(),
+        selectKingdomCard: (kid, chime) => selectKingdomCard(kid, Boolean(chime)),
+        setSensitivity: (val) => {
+          mouseSensitivity = parseFloat(val) || 1.0;
+          if (controls) controls.pointerSpeed = mouseSensitivity;
+          if (settingSensValEl) settingSensValEl.textContent = `${mouseSensitivity.toFixed(1)}x`;
+          saveSettings();
+        },
+        toggleAudio: () => {
+          try { audio.init(); } catch (err) {}
+          audio.toggle();
+          syncAudioButtonsUI();
+          saveSettings();
+          return audio.enabled;
+        },
+        toggleQuality: () => {
+          graphicsQuality = graphicsQuality === 'high' ? 'low' : 'high';
+          applyGraphicsQuality(true);
+          saveSettings();
+          return graphicsQuality === 'high';
+        },
+        hostDuelRoom: () => hostDuelRoom(),
+        joinDuelRoom: () => joinDuelRoom(),
+        cleanupDuelNetwork: () => cleanupDuelNetwork(),
+        requestDuelRematch: () => {
+          duelRematchSent = true;
+          sendDuelPacket({ t: 'rematch_req' });
+          setTimeout(() => { if (duelConnected && duelRematchSent && duelMatchOver) sendDuelPacket({ t: 'rematch_req' }); }, 140);
+          if (duelOppRematch) {
+            startDuelMatch();
+          } else if (duelRematchStatusEl) {
+            duelRematchStatusEl.textContent = 'Rematch requested! Waiting for opponent...';
+          }
+        },
+        exitDuelToMenu: () => exitDuelToMenu(),
+        resumeFromPause: () => resumeFromPause(),
+        restartFromPause: () => {
+          if (gameMode === 'duel') {
+            exitDuelToMenu();
+          } else {
+            resetGame();
+            startGameplay();
+          }
+        },
+        resetAIAndNemesis: (updatePauseMsg) => {
+          resetAIMemory();
+          clearNemesis();
+          updateStartNemesisBadge();
+          if (updatePauseMsg && pauseAiMsgEl) {
+            pauseAiMsgEl.textContent = 'AI tactic weights & Nemesis memory reset to baseline.';
+          }
+        },
+        restartSoloRun: () => {
+          resetGame();
+          startGameplay();
+        },
+        returnFromGameOver: () => {
+          resetGame();
+          returnToMenu();
+        },
+        handleMenuButton: () => {
+          if (controls && controls.isLocked) {
+            controls.unlock();
+          } else if (hasGameStartedOnce && !isGameOver) {
+            openPauseMenu();
+          } else {
+            returnToMenu();
+          }
+        },
+        isPointerLocked: () => Boolean(controls && controls.isLocked),
+        unlockPointer: () => {
+          if (controls && controls.isLocked) controls.unlock();
+        }
+      };
+    }
+
     function bootstrapArenaApp() {
+      installGameBridge();
       try {
         bindMenuListeners();
       } catch (err) {
